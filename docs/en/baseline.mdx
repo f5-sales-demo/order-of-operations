@@ -38,10 +38,10 @@ dig @ns2.f5clouddns.com order-of-operations.f5-sales-demo.com A
 dig order-of-operations.f5-sales-demo.com A
 ```
 
-Run the repository example with Python 3 and curl. Each HTTPS request has a time limit. The script requires a trusted certificate for the hostname, HTTP 200 on each route, and the expected response content.
+Run the repository example with Python 3 and cURL. Each HTTPS request has a time limit. The script requires a trusted certificate for the hostname, HTTP 200 on each route, and the expected response content.
 
 ```bash
-python3 examples/verify_baseline.py
+bash examples/verify_baseline.sh
 ```
 
 The example generates a fresh synthetic correlation value for `/httpbin/get` and checks the echo from the origin. Record the load balancer configuration revision alongside the client results when using the baseline for an experiment.
