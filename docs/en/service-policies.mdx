@@ -1,0 +1,168 @@
+---
+title: Service policy evaluation order
+description: Compare load balancer and namespace policy lists against a live no-policy control.
+---
+
+Send the same marked request to the two comparison endpoints. The explicit endpoint allows it and the namespace endpoint denies it. Both use the same shared policy and origin.
+
+| Endpoint | Service policy selection | Ordered references |
+| --- | --- | --- |
+| `order-of-operations.f5-sales-demo.com` | No policies | None |
+| `policy-lb.order-of-operations.f5-sales-demo.com` | Load balancer's explicit list | `order-of-operations/ooo-sp-lb-local`, then `shared/ooo-sp-shared-demo` |
+| `policy-namespace.order-of-operations.f5-sales-demo.com` | Namespace's active list | `shared/ooo-sp-shared-demo`, then `order-of-operations/ooo-sp-namespace-local` |
+
+The HTTP load balancer selects one of these modes. The same shared-defined policy participates in both selected lists through a reference. Its position comes from the list that references it. [F5 service policy guide](https://docs.cloud.f5.com/docs-v2/multi-cloud-app-connect/how-to/app-security/service-policy)
+
+## Configure the demo
+
+Use the `sales-demo` context for the `f5-sales-demo` tenant. Before creating anything, verify that the two hostnames are available, the DNS zone allows load balancer managed records, and the namespace's active list is empty. Inventory the namespace's load balancers and read their policy selections before changing the list. The existing `baseline-lb` uses `no_service_policies`.
+
+Create the three policies with algorithm `FIRST_MATCH`, server selection Any, and inline rules in the displayed order. Each rule matches any client and uses exact GET and path matching. A probe rule also requires the exact `X-Order-Of-Operations-Probe` value shown below. Leave normal WAF processing selected on each rule and disable challenges.
+
+| Policy | Rule name | Exact path | Probe value | Action |
+| --- | --- | --- | --- | --- |
+| `order-of-operations/ooo-sp-lb-local` | `allow-health` | `/health` | Any | `ALLOW` |
+| | `allow-lb-only` | `/httpbin/get` | `lb-only` | `ALLOW` |
+| | `allow-order` | `/httpbin/get` | `order` | `ALLOW` |
+| `order-of-operations/ooo-sp-namespace-local` | `allow-health` | `/health` | Any | `ALLOW` |
+| | `allow-namespace-only` | `/httpbin/get` | `namespace-only` | `ALLOW` |
+| | `allow-order` | `/httpbin/get` | `order` | `ALLOW` |
+| `shared/ooo-sp-shared-demo` | `deny-order` | `/httpbin/get` | `order` | `DENY` |
+| | `allow-shared-only` | `/httpbin/get` | `shared-only` | `ALLOW` |
+
+For example, the inline `deny-order` rule uses the following API shape. An `allow-health` rule uses `/health` and omits `headers`. [Service Policy API](https://docs.cloud.f5.com/docs-v2/api/service-policy)
+
+```json
+{
+  "metadata": {
+    "name": "deny-order"
+  },
+  "spec": {
+    "action": "DENY",
+    "any_client": {},
+    "challenge_action": "DISABLE_CHALLENGE",
+    "headers": [
+      {
+        "name": "x-order-of-operations-probe",
+        "item": {
+          "exact_values": ["order"]
+        }
+      }
+    ],
+    "http_method": {
+      "methods": ["GET"]
+    },
+    "path": {
+      "exact_values": ["/httpbin/get"]
+    },
+    "waf_action": {
+      "none": {}
+    }
+  }
+}
+```
+
+Create `policy-lb` and `policy-namespace` in `order-of-operations`. Both use the public default VIP, HTTPS with
+AutoCert, default TLS security, no mutual TLS, and no HTTP redirect. Set the default pool to
+`order-of-operations/baseline-origin` with weight and priority 1. Disable WAF, rate limiting, bot defense, bot
+protection, and caching, and leave custom header transformations unset. [Baseline configuration](../baseline/)
+
+On `policy-lb`, populate `active_service_policies.policies`. On `policy-namespace`, select
+`service_policies_from_namespace` and set the namespace's ordered `service_policies` list using
+`/api/config/namespaces/order-of-operations/active_service_policies`. Populate each reference with its policy name,
+namespace, and tenant returned by the API. Use the table at the top of the guide for the staged orders. Read back
+the mode, references in order, and rule specifications. [Namespace
+API](https://docs.cloud.f5.com/docs-v2/api/namespace)
+
+## Run the live comparison
+
+Run the example with Bash, Python 3, and cURL. It checks a trusted HTTPS connection and the origin's health
+response on each endpoint, then repeats the staged matrix three times. For each HTTP 200 on `/httpbin/get`, it
+verifies that the origin echoed the probe marker and the fresh correlation header. It prints the correlation value
+used in the `X-Order-Of-Operations-Id` header, `ooo_trace` query parameter, and
+`ooo-service-policy/<trace>` User-Agent. [Probe script](https://github.com/f5-sales-demo/order-of-operations/blob/main/examples/verify_service_policies.sh)
+
+```bash
+bash examples/verify_service_policies.sh
+bash examples/verify_baseline.sh
+```
+
+For a quick comparison, send this request to both policy endpoints.
+
+```bash
+for prefix in policy-lb policy-namespace; do
+  curl --disable --silent --show-error --max-time 12 --output /dev/null \
+    --write-out '%{http_code}\n' --header 'X-Order-Of-Operations-Probe: order' \
+    "https://$prefix.order-of-operations.f5-sales-demo.com/httpbin/get"
+done
+```
+
+Expect HTTP `200` followed by `403`.
+
+## Reproduce the configuration changes
+
+Read back the load balancer mode, the ordered lists, and the policy rules after each change. Allow the edge configuration to converge. Use fresh correlation values for each marked request and repeat each test three times. Keep the baseline and the other comparison endpoint as controls.
+
+1. Put only the corresponding local policy in each selected list. Send `lb-only`, `namespace-only`, and `shared-only` to all three endpoints.
+2. Append `shared/ooo-sp-shared-demo` to each list. Send `shared-only` and `order`. Reverse the explicit list and send `order` to both comparison endpoints, then restore it and probe again. Change the namespace list the same way while holding the explicit list fixed.
+3. With both lists back in local-then-shared order, append two `rule-order` rules to `ooo-sp-lb-local`. Use `allow-rule-order` with `ALLOW` and `deny-rule-order` with `DENY`. Test with the allow first, then swap the two rules and test again.
+4. Replace the temporary rule pair with `continue-next-policy` (`NEXT_POLICY`) followed by `deny-continue` (`DENY`). Both match `continue`. Add `allow-continue` (`ALLOW`) for the same marker to the shared policy. Probe with `NEXT_POLICY` first, then swap it with the deny and probe again.
+5. Remove the temporary rules from both policies and leave the namespace list in shared-then-local order. Send `order`, `no-match`, and the three policy-specific markers again.
+
+For access log correlation, scope the query to the lab namespace, comparison load balancer, GET, `/httpbin/get`, and test window. Match the synthetic User-Agent exactly and record `rsp_code_details` and `policy_hits`. A default deny may report a policy context without a rule name.
+
+## Results
+
+On 8 December 2026 UTC, both authoritative DNS servers and two public recursive resolvers returned the managed address for both comparison endpoints. Both endpoints answered `GET /health` with a healthy origin response over trusted HTTPS. The baseline passed `/health`, `/httpbin/get`, and `/whoami/` at revision `4022338966`.
+
+Each result cell covers three requests with fresh correlation values. Every HTTP 200 in the table echoed the current probe and correlation headers from the origin.
+
+| Configuration change | Marker | Explicit | Namespace | Baseline |
+| --- | --- | --- | --- | --- |
+| Local policies only | `lb-only` | 200 | 403 | 200 |
+| Local policies only | `namespace-only` | 403 | 200 | 200 |
+| Local policies only | `shared-only` | 403 | 403 | 200 |
+| Shared policy appended to both lists | `shared-only` | 200 | 200 | 200 |
+| Shared policy appended to both lists | `order` | 200 | 200 | 200 |
+| Reversed the explicit list | `order` | 403 | 200 | 200 |
+| Restored the explicit list | `order` | 200 | 200 | 200 |
+| Reversed the namespace list | `order` | 200 | 403 | 200 |
+| Restored the namespace list | `order` | 200 | 200 | 200 |
+| First matching rule was allow | `rule-order` | 200 | 403 | 200 |
+| First matching rule was deny | `rule-order` | 403 | 403 | 200 |
+| `NEXT_POLICY` before deny | `continue` | 200 | 200 | 200 |
+| Deny before `NEXT_POLICY` | `continue` | 403 | 200 | 200 |
+| Staged lists | `order` | 200 | 403 | 200 |
+| Staged lists | `lb-only` | 200 | 403 | 200 |
+| Staged lists | `namespace-only` | 403 | 200 | 200 |
+| Staged lists | `shared-only` | 200 | 200 | 200 |
+| Staged lists | `no-match` | 403 | 403 | 200 |
+
+F5 access logs matched all 162 requests by their synthetic IDs. All 117 allows reported `via_upstream`, and all 45 denials reported `ext_authz_denied`.
+
+- Each `order` decision matched the first terminal rule in the selected list. The staged explicit endpoint logged `ooo-sp-lb-local/allow-order`. The staged namespace endpoint logged `ooo-sp-shared-demo/deny-order`.
+- With the list fixed, the explicit endpoint logged `allow-rule-order` or `deny-rule-order` according to which rule came first in `ooo-sp-lb-local`.
+- With `NEXT_POLICY` first, evaluation skipped the later deny in the same policy. The explicit endpoint logged the terminal `allow-continue` rule in the shared policy. Placing `deny-continue` first made that local rule terminal.
+- On `no-match`, both comparison endpoints logged `default_deny` without a rule name. The baseline response came from the origin.
+
+The final readback reported these configuration revisions.
+
+| Object | Revision |
+| --- | --- |
+| `policy-lb` | `4022676173` |
+| `policy-namespace` | `4022660159` |
+| Generated namespace policy set | `4022680902` |
+| `ooo-sp-lb-local` | `4022680548` |
+| `ooo-sp-namespace-local` | `4022659600` |
+| `ooo-sp-shared-demo` | `4022680632` |
+
+## Retire the comparison
+
+The `f5-sales-demo/order-of-operations` repository owns the comparison load balancers and three policies for the life of this demo. Their F5 Distributed Cloud objects carry the label `order-of-operations=service-policy-demo`. The demo also owns the two entries in this namespace's active list.
+
+1. Read the current load balancer selections, the namespace list, and policy references. Verify the resource names and ownership label. Check for new consumers before editing or deleting a policy, especially the shared policy.
+2. Delete the two comparison load balancers. Confirm both objects and their managed DNS records disappear. Wait for the DNS TTL before checking recursive answers.
+3. If the namespace list still matches the two demo entries and has no inheriting consumers, clear it by posting an empty `service_policies` array. Read the list back. If it has other entries or consumers, coordinate removal of the demo references with their owners.
+4. Delete the three demo policies after confirming that no remaining object references them. Verify their absence and rerun the baseline script.
+
+Keep the baseline load balancer, pool, health check, lab namespace, shared origin host, and DNS zone in service when retiring only this comparison.

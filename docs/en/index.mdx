@@ -1,9 +1,9 @@
 ---
 title: Order of Operations
-description: Establish and verify an F5 Distributed Cloud HTTP processing baseline.
+description: Verify the HTTP processing baseline and compare live service policy evaluation order.
 ---
 
-Send a request through F5 Distributed Cloud to a shared HTTP origin and verify the result from the client. The baseline supplies the control for later experiments on where request and response processing happen.
+Send a request through F5 Distributed Cloud to a shared HTTP origin and verify the result from the client. The baseline provides the no-policy control for the live service policy comparison.
 
 | Public route | What to check |
 | --- | --- |
@@ -19,3 +19,4 @@ Use the verification script to check all three routes through the same trusted H
 
 - [Baseline configuration and verification](./baseline/)
 - [Experiment register](./experiments/)
+- [Service policy evaluation order](./service-policies/)
