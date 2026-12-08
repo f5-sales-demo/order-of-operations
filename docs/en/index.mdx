@@ -1,0 +1,21 @@
+---
+title: Order of Operations
+description: Establish and verify an F5 Distributed Cloud HTTP processing baseline.
+---
+
+Send a request through F5 Distributed Cloud to a shared HTTP origin and verify the result from the client. The baseline supplies the control for later experiments on where request and response processing happen.
+
+| Public route | What to check |
+| --- | --- |
+| `/health` | The JSON response reports a healthy origin service. |
+| `/httpbin/get` | The JSON response echoes a fresh request header. |
+| `/whoami/` | The plain-text response identifies the origin handling the request. |
+
+```bash
+curl --fail --max-time 12 https://order-of-operations.f5-sales-demo.com/health
+```
+
+Use the verification script to check all three routes through the same trusted HTTPS hostname. [Verification script](https://github.com/f5-sales-demo/order-of-operations/blob/main/examples/verify_baseline.py)
+
+- [Baseline configuration and verification](./baseline/)
+- [Experiment register](./experiments/)
