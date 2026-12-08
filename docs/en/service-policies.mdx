@@ -279,6 +279,31 @@ a presence-only client selector also returned 403. Client-side availability of t
 unverified. The two denies leave equality inconclusive. The staged endpoint
 labels and list were restored, and the temporary experiment policy was removed.
 
+### Client certificate follow-up
+
+A temporary HTTPS listener used a private lab CA and required a client certificate. Two certificates had distinct
+subjects and SANs. The listener forwarded the verified subject, DNS SAN, and URI SAN through
+`X-Forwarded-Client-Cert`. Each authenticated control reached the origin with its own certificate subject. The
+no-certificate control failed before reaching the origin.
+
+Tests used the same listener and origin for both certificates. One probe marker selected each exact
+`client_name_matcher` rule. The country tests used `client_selector` with the Canada label, the Japan label, and a
+presence-only check. Each test arm used three fresh correlation values.
+
+| Predicate or control | Certificate A | Certificate B |
+| --- | --- | --- |
+| Authenticated origin control | 200 with A's subject | 200 with B's subject |
+| Match A's exact URI SAN | 200 | 403 |
+| Match B's exact URI SAN | 403 | 200 |
+| Match A's common name, DNS SAN, or full subject string | 403 for each | 403 for each |
+
+The URI selector used `client_name_matcher.exact_values`, with `spiffe://example.test/client/alpha` and
+`spiffe://example.test/client/beta` as the two test values. The access log correlated all 33 initial selector probes and five of the six URI reversal probes. Both allow arms
+named the URI rule.
+With certificate A, all three country selector predicates returned 403. The experiment established a usable
+certificate name for this listener. A verified client-side label is still required to evaluate
+`label_matcher`. The temporary listener, policies, and client credentials were removed after testing.
+
 ### Configure and run the TCP comparison
 
 Select `no_service_policies` first. Wait for managed DNS, trusted certificates for both names, and a healthy origin

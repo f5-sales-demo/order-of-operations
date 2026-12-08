@@ -3,7 +3,7 @@ title: Experiment register
 description: Test proposed processing relationships with one changed variable.
 ---
 
-The baseline establishes the path from the client to the origin. Relationships in this register are hypotheses. Run each experiment with synthetic requests in the lab and record the exact configuration revision and a fresh correlation value per request.
+The baseline establishes the path from the client to the origin. The register includes hypotheses and verified results. Run each experiment with synthetic requests in the lab and record the exact configuration revision and a fresh correlation value per request.
 
 Establish the positive controls before comparing results. Check that each matcher selects a known test value, the instrumentation can distinguish the stages, and the unchanged control returns the expected response. If either arm produces contradictory or missing signals, record the result as inconclusive. Restore the baseline after each experiment.
 
@@ -17,13 +17,43 @@ If the comparison uses the default route and the echo contains the transformed v
 
 ## Service policy and origin headers
 
-The live service policy comparison verifies list selection and rule evaluation with a no-policy control. [Service policy evaluation order](../service-policies/)
+Use a temporary HTTPS load balancer in the lab namespace with the existing lab pool. Configure two inline
+`FIRST_MATCH` rules scoped to `GET /httpbin/get` and the exact `X-Order-Of-Operations-Case: origin-header-order`
+header. Both rules allow the request so the edge decision can be compared with the origin echo.
 
-**Hypothesis.** A selected service-policy rule evaluates the request before the tested origin header insertion.
+| Rule | Additional condition |
+| --- | --- |
+| `allow-marker` | Exact `X-Order-Of-Operations-Origin-Marker: ooo-edge-insertion` |
+| `allow-unmarked` | Any value for the origin marker, or no marker |
 
-Use a lab policy with an observable rule match and the same permitted request in both arms. Enable only the insertion of the synthetic marker that the rule recognizes.
+Place `allow-marker` first. Add a separate allow for `GET /health`. Keep the explicit policy list, origin pool,
+route, probe source, and request case fixed while toggling the load balancer's
+`more_option.request_headers_to_add`. Insert the marker with `append` set to false.
 
-If the origin echoes the marker and the calibrated rule produces no match, the result supports evaluation before insertion. If the rule event records a match and the echo contains the marker, the result supports evaluation after insertion.
+1. With insertion off, send an unmarked request and check that the origin echo has no marker.
+2. With insertion off, send the marker from the client. Check that the origin echoes it and the access log names
+   `allow-marker`.
+3. Enable insertion and send the same request as in step 1. Check the origin echo and the selected rule.
+4. Disable insertion and repeat step 1 to confirm the result reverses.
+
+Repeat each arm three times. Give each request a unique User-Agent suffix and correlation header. Query access
+logs for the temporary virtual host, method, path, and test window, then correlate by exact User-Agent. Confirm
+that each 200 response echoes the current correlation header.
+
+On 8 December 2026 UTC, the origin echoed all 12 probes and 12 had matching access logs.
+
+### Live result
+
+| Phase | Listener revision | Origin marker | Rule in the access log |
+| --- | --- | --- | --- |
+| Insertion off | `4022965928` | Absent | `allow-unmarked` |
+| Client supplies the marker | `4022966221` | Present | `allow-marker` |
+| Insertion enabled | `4022966501` | Present | `allow-unmarked` |
+| Insertion disabled again | `4022966915` | Absent | `allow-unmarked` |
+
+The inserted marker reached the origin while the edge selected `allow-unmarked`. Service policy evaluated the request before this load-balancer-level header insertion.
+
+The temporary listener and policy were retired after the experiment.
 
 ## Response headers on a cache hit
 
