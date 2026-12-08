@@ -23,8 +23,8 @@ request() {
   read -r code verify tls_time <<<"$details"
 
   if [[ $expected == closed ]]; then
-    if [[ $code == 000 ]] && [[ $curl_status =~ ^(35|52|55|56)$ ]]; then
-      printf '%s %s closed before an HTTP response (cURL %s, TLS time %s, trace %s)\n' \
+    if [[ $code == 000 && $verify == 0 && $tls_time =~ [1-9] && $curl_status =~ ^(52|56)$ ]]; then
+      printf '%s %s closed after TLS without an HTTP response (cURL %s, TLS time %s, trace %s)\n' \
         "$host" "$marker" "$curl_status" "$tls_time" "$trace"
       return
     fi

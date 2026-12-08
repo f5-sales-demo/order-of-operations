@@ -285,21 +285,27 @@ Select `no_service_policies` first. Wait for managed DNS, trusted certificates f
 response. Use the two SNI names to fetch the origin echo over TLS. Scope the connection observation window to
 these probes. [TCP load balancer guide](https://docs.cloud.f5.com/docs-v2/multi-cloud-app-connect/how-to/load-balance/create-tcp-load-balancer)
 
-Once both names pass the no-policy probe, attach an explicit allow policy for the first SNI name and an explicit
-deny policy for the second. Read back the policy list, test both names, reverse the decisions, and restore the
-staged pair. Confirm the allowed connection echoes the probe and trace. For a connection that closes before
-HTTP, use the scoped connection log when available. The no-policy and reversed arms establish that the
-closed connection belongs to the policy comparison.
+Once both names pass the no-policy probe, attach the following in `active_service_policies.policies`. Set each
+policy's `server_name` to the full SNI hostname. Read back the list and both selectors before sending traffic.
 
-| TCP test | First SNI name | Control SNI name |
+| Policy | SNI endpoint prefix | Action |
 | --- | --- | --- |
-| Managed DNS | Public default VIP | Public default VIP |
-| No-policy TLS and origin control | TLS handshake reset | TLS handshake reset |
-| Policy enforcement and reversal | Awaiting a trusted TLS control | Awaiting a trusted TLS control |
+| `ooo-tcp-allow` | `policy-tcp-sni` | `allow_all_requests` |
+| `ooo-tcp-deny` | `policy-tcp-sni-control` | `deny_all_requests` |
 
-The listener readback reported `PreDomainChallengePending`, and the authoritative zone had no certificate
-challenge TXT records for the two names. The configured listener retains `no_service_policies` while
-certificate issuance is pending. The tenant inventory returned no lab-owned dedicated public VIP.
+Reverse the `server_name` values, probe both names again, and restore the pair. On 8 December 2026 UTC, three
+attempts per name returned the results below. Each origin response echoed a fresh probe and trace. A closed
+connection completed trusted TLS and returned no HTTP response. cURL reported an empty reply (exit 52).
+
+| TCP phase | First SNI name | Control SNI name |
+| --- | --- | --- |
+| No service policies | Healthy origin and HTTP 200 echo | Healthy origin and HTTP 200 echo |
+| Staged pair | HTTP 200 echo | Connection closed |
+| Reversed names | Connection closed | HTTP 200 echo |
+| Restored pair | HTTP 200 echo | Connection closed |
+
+The scoped TCP connection logs recorded SNI values and named the allow and deny policies. Both names used
+AutoCert on the same public default VIP. The inventory contained zero lab-owned dedicated public VIPs.
 
 ### Rerun the probes
 
