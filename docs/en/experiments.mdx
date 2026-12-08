@@ -17,6 +17,8 @@ If the comparison uses the default route and the echo contains the transformed v
 
 ## Service policy and origin headers
 
+The live service policy comparison verifies list selection and rule evaluation with a no-policy control. [Service policy evaluation order](../service-policies/)
+
 **Hypothesis.** A selected service-policy rule evaluates the request before the tested origin header insertion.
 
 Use a lab policy with an observable rule match and the same permitted request in both arms. Enable only the insertion of the synthetic marker that the rule recognizes.

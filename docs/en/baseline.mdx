@@ -57,6 +57,8 @@ On 8 December 2026 UTC, both authoritative nameservers and public recursive reso
 
 ## Retire the lab
 
+The comparison load balancers use the baseline origin pool. Retire them before removing the pool or namespace. [Service policy evaluation order](../service-policies/#retire-the-comparison)
+
 Confirm each object's namespace and ownership. Remove `baseline-lb` first and verify that its managed DNS entry is removed by the service. Remove `baseline-origin` and then `baseline-health`. Refresh the namespace inventory. Delete the namespace only after all reads needed to confirm that it is empty succeed.
 
 The origin host and the shared DNS zone serve other demos. Leave both in service.
