@@ -1,0 +1,34 @@
+---
+title: Experiment register
+description: Test proposed processing relationships with one changed variable.
+---
+
+The baseline establishes the path from the client to the origin. Relationships in this register are hypotheses. Run each experiment with synthetic requests in the lab and record the exact configuration revision and a fresh correlation value per request.
+
+Establish the positive controls before comparing results. Check that each matcher selects a known test value, the instrumentation can distinguish the stages, and the unchanged control returns the expected response. If either arm produces contradictory or missing signals, record the result as inconclusive. Restore the baseline after each experiment.
+
+## Route matching and request headers
+
+**Hypothesis.** Route matching sees the incoming header before the selected request-header transformation.
+
+Configure a lab route that matches a synthetic header value and marks which route served the response. Send the same request in both arms. Enable the transformation only in the comparison arm so the origin would see the matching value.
+
+If the comparison uses the default route and the echo contains the transformed value, the result supports the hypothesis. If the marked route is selected and the echo confirms the value, the match saw the transformed value.
+
+## Service policy and origin headers
+
+**Hypothesis.** A selected service-policy rule evaluates the request before the tested origin header insertion.
+
+Use a lab policy with an observable rule match and the same permitted request in both arms. Enable only the insertion of the synthetic marker that the rule recognizes.
+
+If the origin echoes the marker and the calibrated rule produces no match, the result supports evaluation before insertion. If the rule event records a match and the echo contains the marker, the result supports evaluation after insertion.
+
+## Response headers on a cache hit
+
+**Hypothesis.** A selected response-header rule runs when the edge serves a cache hit.
+
+In a separate cache-enabled configuration, warm a fixture response with a stable cache key and an origin sequence marker. Keep the policy and cache key fixed. Change only the synthetic request header that conditions the response-header rule.
+
+A verified hit with the unchanged origin sequence and a newly selected response marker supports rule application on a hit. If both responses are verified hits and the marker stays the same despite a passing miss control, it supports storage of the marker with the cached response for this rule.
+
+For cache experiments, require independent hit evidence and confirm that the synthetic condition is outside the cache key. For policy experiments, collect only the lab event matching the synthetic correlation value. Compare results within the same route, POP when observable, and configuration revision.
