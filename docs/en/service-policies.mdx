@@ -108,7 +108,31 @@ done
 For each probe, follow the listener selection to its effective list, then correlate the edge decision with
 the client result. The listener selects one application policy mode. An explicit list comes from the listener.
 An inherited list comes from the listener's application namespace. A reference to a policy in `shared` keeps
-its position in the selected list.
+its position in the selected list. The flowchart shows the staged HTTPS and TCP SNI decisions.
+
+```mermaid
+flowchart TD
+    accTitle: Staged service policy evaluation
+    accDescr: The listener bypasses policy, uses an explicit list, or inherits the application namespace list. An allow forwards to the origin. A deny returns HTTP 403 for HTTPS or closes TCP after TLS.
+    request["Request or connection"] --> mode{"Listener selection"}
+
+    mode -->|Bypass| bypass["Empty policy set<br/>Default ALLOW"]
+    mode -->|Explicit| explicit["Listener policy list"]
+    mode -->|Namespace| inherited["Namespace active list"]
+
+    explicit --> refs["Resolve ordered references<br/>Local and shared policies"]
+    inherited --> refs
+    refs --> decision{"Evaluate next policy"}
+    decision -->|ALLOW| origin["Forward to origin"]
+    decision -->|DENY| deny{"Transport"}
+    decision -->|"No match or NEXT_POLICY"| remaining{"More policies?"}
+    remaining -->|Yes| decision
+    remaining -->|"No, use default DENY"| deny
+    bypass --> origin
+
+    deny -->|HTTPS| forbidden["HTTP 403"]
+    deny -->|TCP with SNI| closed["Close after TLS"]
+```
 
 Read back the listener, application namespace's `active_service_policies`, and selected generated
 `service_policy_sets` object. The generated set includes the scope, ordered references, and default action.
