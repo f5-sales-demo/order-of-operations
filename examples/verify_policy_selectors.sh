@@ -6,18 +6,26 @@ selector=policy-selectors.$domain
 control=policy-selector-control.$domain
 tcp=policy-tcp-sni.$domain
 tcp_control=policy-tcp-sni-control.$domain
+header_order=policy-header-order.$domain
+header_control=policy-header-control.$domain
 
 request() {
-  local host=$1 path=$2 marker=$3 expected=$4
+  local host=$1 path=$2 marker=$3 expected=$4 origin_marker=${5:-}
+  local -a request_headers=(--header "X-Order-Of-Operations-Probe: $marker")
   local trace response body details code verify tls_time curl_status=0
   trace=$(python3 -c 'from uuid import uuid4; print(uuid4().hex)')
+  if [[ -n $origin_marker ]]; then
+    request_headers+=(--header 'X-Order-Of-Operations-Case: origin-header-order')
+  fi
+  if [[ $origin_marker == supplied ]]; then
+    request_headers+=(--header 'X-Order-Of-Operations-Origin-Marker: ooo-edge-insertion')
+  fi
   response=$(curl --disable --proto '=https' --http1.1 --connect-timeout 5 --max-time 12 \
     --max-filesize 65536 --silent --show-error \
     --write-out '\n%{http_code} %{ssl_verify_result} %{time_appconnect}' \
     --user-agent "ooo-service-policy/$trace" \
-    --header "X-Order-Of-Operations-Probe: $marker" \
     --header "X-Order-Of-Operations-Id: $trace" \
-    "https://$host$path?ooo_trace=$trace" 2>/dev/null) || curl_status=$?
+    "${request_headers[@]}" "https://$host$path?ooo_trace=$trace" 2>/dev/null) || curl_status=$?
   body=${response%$'\n'*}
   details=${response##*$'\n'}
   read -r code verify tls_time <<<"$details"
@@ -34,7 +42,7 @@ request() {
 import json
 import sys
 
-path, marker, trace = sys.argv[1:]
+path, marker, trace, origin_marker = sys.argv[1:]
 response = json.load(sys.stdin)
 if path == "/health":
     if response.get("status") != "healthy" or response.get("component") != "origin-server":
@@ -43,9 +51,14 @@ else:
     headers = {name.casefold(): value for name, value in response["headers"].items()}
     if headers.get("x-order-of-operations-probe") != marker or headers.get("x-order-of-operations-id") != trace:
         raise SystemExit("Origin did not echo the current marker and trace")
-' "$path" "$marker" "$trace" <<<"$body"
+    if origin_marker:
+        actual = headers.get("x-order-of-operations-origin-marker")
+        expected = None if origin_marker == "absent" else "ooo-edge-insertion"
+        if actual != expected:
+            raise SystemExit(f"Origin marker did not match the {origin_marker} arm")
+' "$path" "$marker" "$trace" "$origin_marker" <<<"$body"
     fi
-    printf '%s %s HTTP %s (trace %s)\n' "$host" "$marker" "$code" "$trace"
+    printf '%s %s HTTP %s (trace %s)\n' "$host" "${origin_marker:-$marker}" "$code" "$trace"
     return
   fi
 
@@ -69,6 +82,15 @@ https)
     done
   done
   ;;
+header-order)
+  for _ in 1 2 3; do
+    request "$header_order" /health health 200
+    request "$header_control" /health health 200
+    request "$header_order" /httpbin/get header-order 200 inserted
+    request "$header_control" /httpbin/get header-order 200 absent
+    request "$header_control" /httpbin/get header-order 200 supplied
+  done
+  ;;
 tcp-control)
   for _ in 1 2 3; do
     for host in "$tcp" "$tcp_control"; do
@@ -84,7 +106,7 @@ tcp-policy)
   done
   ;;
 *)
-  printf 'Usage: %s [https|tcp-control|tcp-policy]\n' "$0" >&2
+  printf 'Usage: %s [https|header-order|tcp-control|tcp-policy]\n' "$0" >&2
   exit 2
   ;;
 esac
