@@ -281,7 +281,7 @@ labels and list were restored, and the temporary experiment policy was removed.
 
 ### Client certificate follow-up
 
-A temporary HTTPS listener used a private lab CA and required a client certificate. Two certificates had distinct
+In the 8 December 2026 UTC experiment, a temporary HTTPS listener used a private lab CA and required a client certificate. Two certificates had distinct
 subjects and SANs. The listener forwarded the verified subject, DNS SAN, and URI SAN through
 `X-Forwarded-Client-Cert`. Each authenticated control reached the origin with its own certificate subject. The
 no-certificate control failed before reaching the origin.
@@ -361,5 +361,7 @@ is retired.
 2. Remove the two HTTPS load balancers and the TCP load balancer. Verify that managed DNS removes the four names.
 3. Remove the retained local policies once their references are gone. The shared policy still serves the original
    comparison.
-4. Remove `policy-lab-origin`, then `policy-lab-health`. Read the namespace inventory and delete `ooo-policy-lab`
+4. The live origin-header listeners also use `policy-lab-origin`. Retire those listeners before removing the shared
+   lab pool. [Retire the origin-header comparison](../experiments/#retire-the-origin-header-comparison)
+5. Remove `policy-lab-origin`, then `policy-lab-health`. Read the namespace inventory and delete `ooo-policy-lab`
    when it is empty. The shared origin host and DNS zone continue serving other demos.

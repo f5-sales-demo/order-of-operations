@@ -20,3 +20,9 @@ Use the verification script to check all three routes through the same trusted H
 - [Baseline configuration and verification](./baseline/)
 - [Experiment register](./experiments/)
 - [Service policy evaluation order](./service-policies/)
+
+## Check live demo availability
+
+The hourly workflow checks the baseline, staged HTTPS service policies, TCP SNI decisions, and origin-header
+comparison using public DNS and trusted TLS. A failed probe fails the workflow. Run it on demand from the same
+Actions page. [Live demo health workflow](https://github.com/f5-sales-demo/order-of-operations/actions/workflows/live-demo-health.yml)
