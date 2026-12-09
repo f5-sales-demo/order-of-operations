@@ -23,6 +23,13 @@ Use the verification script to check all three routes through the same trusted H
 
 ## Check live demo availability
 
-The hourly workflow checks the baseline, staged HTTPS service policies, TCP SNI decisions, and origin-header
-comparison using public DNS and trusted TLS. A failed probe fails the workflow. Run it on demand from the same
-Actions page. [Live demo health workflow](https://github.com/f5-sales-demo/order-of-operations/actions/workflows/live-demo-health.yml)
+Run these checks from a repository checkout when you want to verify the published demo. The scripts use Bash,
+Python 3, and cURL to check public DNS, trusted TLS, and the expected responses.
+
+```bash
+bash examples/verify_baseline.sh
+bash examples/verify_service_policies.sh
+bash examples/verify_policy_selectors.sh
+bash examples/verify_policy_selectors.sh tcp-policy
+bash examples/verify_policy_selectors.sh header-order
+```
