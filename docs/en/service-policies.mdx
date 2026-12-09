@@ -89,21 +89,62 @@ bash examples/verify_service_policies.sh
 bash examples/verify_baseline.sh
 ```
 
-For a quick comparison, send this request to both policy endpoints.
+Send the same marked request through all three selections, with a fresh correlation value per listener.
 
 ```bash
-for prefix in policy-lb policy-namespace; do
-  curl --disable --silent --show-error --max-time 12 --output /dev/null \
-    --write-out '%{http_code}\n' --header 'X-Order-Of-Operations-Probe: order' \
-    "https://$prefix.order-of-operations.f5-sales-demo.com/httpbin/get"
+domain=order-of-operations.f5-sales-demo.com
+for host in "$domain" "policy-lb.$domain" "policy-namespace.$domain"; do
+  trace=$(python3 -c 'from uuid import uuid4; print(uuid4().hex)')
+  printf '%s %s\n' "$host" "$trace"
+  curl --disable --proto '=https' --silent --show-error --max-time 12 \
+    --write-out '\nHTTP %{http_code}\n' --user-agent "ooo-service-policy/$trace" \
+    --header 'X-Order-Of-Operations-Probe: order' --header "X-Order-Of-Operations-Id: $trace" \
+    "https://$host/httpbin/get?ooo_trace=$trace"
 done
 ```
 
-Expect HTTP `200` followed by `403`.
+## Trace the staged service-policy hierarchy
 
-## Reproduce the configuration changes
+For each probe, follow the listener selection to its effective list, then correlate the edge decision with
+the client result. The listener selects one application policy mode. An explicit list comes from the listener.
+An inherited list comes from the listener's application namespace. A reference to a policy in `shared` keeps
+its position in the selected list.
 
-Read back the load balancer mode, the ordered lists, and the policy rules after each change. Allow the edge configuration to converge. Use fresh correlation values for each marked request and repeat each test three times. Keep the baseline and the other comparison endpoint as controls.
+Read back the listener, application namespace's `active_service_policies`, and selected generated
+`service_policy_sets` object. The generated set includes the scope, ordered references, and default action.
+For these HTTP listeners, the explicit set has scope `POLICY_SET_SCOPE_VIRTUAL_HOST`, and the inherited set
+has scope `POLICY_SET_SCOPE_NAMESPACE`. Both report `DENY` as the default action.
+
+| Listener | Configuration revision | Selected set and references |
+| --- | --- | --- |
+| Baseline | `4022338966` | Bypass. The generated virtual-host set has an empty list and default `ALLOW`. The application namespace has a nonempty active list. |
+| `policy-lb` | `4022676173` | `ves-io-http-loadbalancer-network-security-policy-lb`. Local policy, then shared policy. |
+| `policy-namespace` | `4022660159` | `ves-io-active-service-policies-network-security-order-of-operations`, revision `4022680902`. Shared policy, then namespace-local policy. |
+
+For a single-request walkthrough, run the loop above, then query the access log for each corresponding
+virtual host, GET, `/httpbin/get`, and the test window. Match the User-Agent suffix to exactly one probe.
+Read `rsp_code_details` and the `policy_set`, `policy_namespace`, `policy_rule`, and `result` in `policy_hits`.
+For allows, check that the JSON response echoes the current request ID. The access log reports the terminal
+decision. Readback establishes the list and rule order used to interpret it.
+
+| Probe | Listener | Terminal edge evidence | Client and origin |
+| --- | --- | --- | --- |
+| `order` | Baseline | `via_upstream`, empty policy hits | HTTP 200, origin echo |
+| `order` | `policy-lb` | Local `allow-order`, `via_upstream` | HTTP 200, origin echo |
+| `order` | `policy-namespace` | Shared `deny-order`, `ext_authz_denied` | HTTP 403 |
+| `namespace-only` | `policy-lb` | Explicit set reported `default_deny` | HTTP 403 |
+| `namespace-only` | `policy-namespace` | Namespace-local `allow-namespace-only`, `via_upstream` | HTTP 200, origin echo |
+| `shared-only` | Both comparisons and both selector endpoints | `shared/ooo-sp-shared-demo`, `allow-shared-only` | HTTP 200, origin echo |
+
+On 9 December 2026 UTC, all 90 HTTPS probes matched scoped access records. This run covered the five
+original markers, the staged selectors and combining rule, and the retained header-order comparison.
+Each arm ran three times. The header-order case traced the edge's selected rule and the distinct origin
+header echo. [Origin-header comparison](../experiments/#service-policy-and-origin-headers)
+
+## Reproduce the recorded configuration changes
+
+Use a separate lab copy of the policies and listeners for the revision tests. Read back the load balancer mode,
+ordered lists, and policy rules after each change. Allow the edge configuration to converge. Use fresh correlation values for each marked request and repeat each test three times. Keep the baseline and the other comparison endpoint as controls.
 
 1. Put only the corresponding local policy in each selected list. Send `lb-only`, `namespace-only`, and `shared-only` to all three endpoints.
 2. Append `shared/ooo-sp-shared-demo` to each list. Send `shared-only` and `order`. Reverse the explicit list and send `order` to both comparison endpoints, then restore it and probe again. Change the namespace list the same way while holding the explicit list fixed.
@@ -332,6 +373,45 @@ connection completed trusted TLS and returned no HTTP response. cURL reported an
 The scoped TCP connection logs recorded SNI values and named the allow and deny policies. Both names used
 AutoCert on the same public default VIP. The inventory contained zero lab-owned dedicated public VIPs.
 
+### Trace all three staged TCP selections
+
+The five public names below use TLS over TCP with SNI on port 443. Append
+`.order-of-operations.f5-sales-demo.com` to each endpoint prefix.
+
+| Endpoint prefix | Selection | Effective policy and expected result |
+| --- | --- | --- |
+| `policy-tcp-sni` | Explicit list in `ooo-policy-lab` | `ooo-tcp-allow` allows. Trusted TLS and an origin echo. |
+| `policy-tcp-sni-control` | Same explicit list | `ooo-tcp-deny` denies. The connection closes after trusted TLS. |
+| `policy-tcp-ns` | Namespace list in `ooo-policy-tcp` | `ooo-tcp-ns-allow` allows. Trusted TLS and an origin echo. |
+| `policy-tcp-ns-control` | Same namespace list | `ooo-tcp-ns-deny` denies. The connection closes after trusted TLS. |
+| `policy-tcp-bypass` | Bypass in `ooo-policy-tcp` | Trusted TLS and an origin echo. The namespace list's deny also names this SNI. |
+
+The namespace `ooo-policy-tcp` owns `tcp-trace-health` and `tcp-trace-origin`. They use the same origin and
+health settings as the original comparison. Its `active_service_policies` list contains
+`ooo-tcp-ns-allow`, then `ooo-tcp-ns-deny`. The former uses an exact `server_name`. The latter uses
+`server_name_matcher.exact_values` for the denied and bypass names. Listener `policy-tcp-ns` registers both
+namespace-selection names with `service_policies_from_namespace`. Listener `policy-tcp-bypass` registers
+one name with `no_service_policies`. Its generated virtual-host set has an empty list and default `ALLOW`.
+
+Read back the generated namespace set `ves-io-active-service-policies-network-security-ooo-policy-tcp` and the
+explicit set `ves-io-tcp-loadbalancer-policy-tcp-sni`. Send one SNI connection at a time for edge correlation.
+Record the UTC connection window and SNI, and use the TCP virtual host's connection log to identify a unique
+record. Read its `policy_hits` and compare the connection result with the probe's TLS and origin result. The
+HTTP echo is available on allows. A denial can close after TLS without an HTTP response.
+
+The inherited listener revision was `4026542790` and the namespace set revision was `4026542609`.
+The bypass listener revision was `4026542952`. On 9 December 2026 UTC, the fifteen staged
+connection attempts produced the outcomes in the table. Fourteen had uniquely correlated edge records.
+Those records showed `Ok` and no policy hits for bypass, and named the correct allow or deny policy
+under the selected set for both policy modes.
+
+The repository owns the two listeners in `ooo-policy-tcp`, both policies, the namespace active entries, the
+pool, and the health check. The objects carry `order-of-operations=service-policy-tcp-trace`. Retain these
+objects while this comparison is published. When retiring the comparison, remove its public probes and
+endpoint references, then delete the two listeners and verify removal of their managed DNS records.
+Confirm the active list has no remaining consumers before clearing it. Delete the two policies, the pool,
+and the health check in that order. Delete the namespace after verifying that it is empty.
+
 ### Rerun the probes
 
 Run the staged HTTPS probe with Bash, Python 3, and cURL. It checks the health routes and repeats the marked
@@ -341,12 +421,10 @@ origin echoes and 403 comparisons three times. [Probe script](https://github.com
 bash examples/verify_policy_selectors.sh
 ```
 
-Use `tcp-control` to verify trusted TLS, the health response, and the origin echo on both names with
-`no_service_policies` selected. Run `tcp-policy` after the explicit pair is staged to test the expected
-origin echo and connection closure.
+Use `tcp-hierarchy` to replay all three live TCP modes. Use `tcp-policy` to probe the original explicit pair.
 
 ```bash
-bash examples/verify_policy_selectors.sh tcp-control
+bash examples/verify_policy_selectors.sh tcp-hierarchy
 bash examples/verify_policy_selectors.sh tcp-policy
 ```
 
@@ -365,3 +443,18 @@ is retired.
    lab pool. [Retire the origin-header comparison](../experiments/#retire-the-origin-header-comparison)
 5. Remove `policy-lab-origin`, then `policy-lab-health`. Read the namespace inventory and delete `ooo-policy-lab`
    when it is empty. The shared origin host and DNS zone continue serving other demos.
+
+## Coverage by application surface
+
+| Surface | Evidence in this demo |
+| --- | --- |
+| HTTP load balancer | Live request traces for bypass, explicit, and namespace selections. |
+| Shared policy placement | Live local and cross-namespace references to the same shared policy, with the selected order established by readback. |
+| TLS-over-TCP with SNI | Live connection traces for bypass, explicit, and namespace selections. |
+| CDN load balancer | The API schema exposes the three selection modes. The lab inventory has zero CDN listeners. Live enforcement remains unverified. |
+| UDP load balancer | The API schema exposes the three selection modes. The tenant returned HTTP 403 for the lab inventory call. Live enforcement remains unverified. |
+| Raw TCP, virtual Kubernetes, and infrastructure or fleet enforcement | These require their own fixtures and traffic traces. The application active-list API rejects `system` as a namespace. |
+
+The recorded rule-order, `NEXT_POLICY`, label swap, combining algorithm, and source tests used controlled
+revisions. Their results describe those revisions. The public probes exercise the staged policy selections.
+Client-side label equality remains inconclusive.

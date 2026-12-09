@@ -6,6 +6,9 @@ selector=policy-selectors.$domain
 control=policy-selector-control.$domain
 tcp=policy-tcp-sni.$domain
 tcp_control=policy-tcp-sni-control.$domain
+tcp_namespace=policy-tcp-ns.$domain
+tcp_namespace_control=policy-tcp-ns-control.$domain
+tcp_bypass=policy-tcp-bypass.$domain
 header_order=policy-header-order.$domain
 header_control=policy-header-control.$domain
 
@@ -91,6 +94,15 @@ header-order)
     request "$header_control" /httpbin/get header-order 200 supplied
   done
   ;;
+tcp-hierarchy)
+  for _ in 1 2 3; do
+    request "$tcp_bypass" /httpbin/get tcp-sni 200
+    request "$tcp" /httpbin/get tcp-sni 200
+    request "$tcp_control" /httpbin/get tcp-sni closed
+    request "$tcp_namespace" /httpbin/get tcp-sni 200
+    request "$tcp_namespace_control" /httpbin/get tcp-sni closed
+  done
+  ;;
 tcp-control)
   for _ in 1 2 3; do
     for host in "$tcp" "$tcp_control"; do
@@ -106,7 +118,7 @@ tcp-policy)
   done
   ;;
 *)
-  printf 'Usage: %s [https|header-order|tcp-control|tcp-policy]\n' "$0" >&2
+  printf 'Usage: %s [https|header-order|tcp-control|tcp-policy|tcp-hierarchy]\n' "$0" >&2
   exit 2
   ;;
 esac
