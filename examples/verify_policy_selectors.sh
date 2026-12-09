@@ -85,6 +85,19 @@ https)
     done
   done
   ;;
+combinations)
+  for selection in lb ns; do
+    for endpoint in allow-match allow-miss deny-match deny-miss; do
+      request "combo-$selection-$endpoint.$domain" /health health 200
+    done
+    for _ in 1 2 3; do
+      request "combo-$selection-allow-match.$domain" /httpbin/get label-order-conflict 200
+      request "combo-$selection-allow-miss.$domain" /httpbin/get label-order-conflict 403
+      request "combo-$selection-deny-match.$domain" /httpbin/get label-order-conflict 403
+      request "combo-$selection-deny-miss.$domain" /httpbin/get label-order-conflict 403
+    done
+  done
+  ;;
 header-order)
   for _ in 1 2 3; do
     request "$header_order" /health health 200
@@ -118,7 +131,7 @@ tcp-policy)
   done
   ;;
 *)
-  printf 'Usage: %s [https|header-order|tcp-control|tcp-policy|tcp-hierarchy]\n' "$0" >&2
+  printf 'Usage: %s [https|combinations|header-order|tcp-control|tcp-policy|tcp-hierarchy]\n' "$0" >&2
   exit 2
   ;;
 esac

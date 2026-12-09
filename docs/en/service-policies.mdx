@@ -12,6 +12,8 @@ Send the same marked request to the two comparison endpoints. The explicit endpo
 | `policy-namespace.order-of-operations.f5-sales-demo.com` | Namespace's active list | `shared/ooo-sp-shared-demo`, then `order-of-operations/ooo-sp-namespace-local` |
 
 [Selector and TCP comparisons](#compare-server-selectors-and-tcp-with-sni) extend the demo in a separate namespace.
+The [combined matrix](#combine-list-selection-policy-order-and-server-labels) tests the same marked request across
+both list selections, both policy orders, and both server labels.
 
 ## How shared policy references are ordered
 
@@ -480,11 +482,70 @@ is retired.
 5. Remove `policy-lab-origin`, then `policy-lab-health`. Read the namespace inventory and delete `ooo-policy-lab`
    when it is empty. The shared origin host and DNS zone continue serving other demos.
 
+## Combine list selection, policy order, and server labels
+
+This matrix uses the same request in eight live cases. Send `GET /httpbin/get` with
+`X-Order-Of-Operations-Probe: label-order-conflict`. In each case the shared deny matches that request.
+The local allow matches when the server has `ves.io/app_type=ooo-combined-match`. The control uses
+`ves.io/app_type=ooo-combined-miss`.
+
+Append `.order-of-operations.f5-sales-demo.com` to each endpoint prefix.
+
+| Policy list selection | Order | Matching server label | Nonmatching server label |
+| --- | --- | --- | --- |
+| Explicit | Local allow, then shared deny | `combo-lb-allow-match`, HTTP 200, local `allow-conflict` | `combo-lb-allow-miss`, HTTP 403, shared `deny-conflict` |
+| Explicit | Shared deny, then local allow | `combo-lb-deny-match`, HTTP 403, shared `deny-conflict` | `combo-lb-deny-miss`, HTTP 403, shared `deny-conflict` |
+| Application namespace | Local allow, then shared deny | `combo-ns-allow-match`, HTTP 200, local `allow-conflict` | `combo-ns-allow-miss`, HTTP 403, shared `deny-conflict` |
+| Application namespace | Shared deny, then local allow | `combo-ns-deny-match`, HTTP 403, shared `deny-conflict` | `combo-ns-deny-miss`, HTTP 403, shared `deny-conflict` |
+
+Each namespace has its own `combo-health` and `combo-origin`, configured like the baseline and pointing at
+the same shared origin. Create a namespace-local `ooo-combined-label-allow` policy with
+`server_selector` set to the matching label and an `ALLOW` rule for the marked GET. Create
+`shared/ooo-combined-shared-deny` with any server selection, an allow rule for `GET /health`, and a
+`DENY` rule for the same marked GET. Both policies use `FIRST_MATCH`.
+
+Configure the active list in `ooo-combo-allow-first` with the local policy first. In
+`ooo-combo-deny-first`, put the shared policy first. In each namespace, configure two HTTPS listeners
+with the explicit list in that order and two with namespace selection. In each selection, assign the
+matching label to one listener and the nonmatching label to the other. Use HTTPS AutoCert, managed DNS,
+and the namespace-local pool. Read back the selected policy set and both references before probing.
+
+On 9 December 2026 UTC, all 24 marked requests and eight health probes passed. Each marked request
+matched a scoped edge record naming the terminal policy and rule. Readback showed
+`POLICY_SET_SCOPE_VIRTUAL_HOST` for explicit selection and `POLICY_SET_SCOPE_NAMESPACE` for namespace
+selection. A one-time label swap on the inherited allow-first control also changed HTTP 403 to HTTP 200
+with an origin echo. Restoring the label restored HTTP 403.
+
+Run the comparison manually with Bash, Python 3, and cURL.
+
+```bash
+bash examples/verify_policy_selectors.sh combinations
+```
+
+The probe verifies trusted HTTPS and origin health on each listener and sends the marked request three
+times per case. Successful requests echo the current correlation header. For edge proof, filter the
+access log by the generated virtual host, GET, `/httpbin/get`, and time window, then match the probe's
+`ooo-service-policy/<trace>` User-Agent. Read `policy_set`, `policy_namespace`, `policy_rule`, and `result`
+in `policy_hits`. These results cover the two application-list selections with a server-label predicate.
+The [client-label results](#source-and-client-results) record the separate client-label evidence.
+
+### Retire the combined-policy comparison
+
+The repository owns the two namespaces, eight listeners, both pools and health checks, their active-list
+entries, the namespace-local allow policies, and the dedicated shared deny policy for the life of this
+published comparison. The objects carry `order-of-operations=service-policy-combinations`.
+
+1. Retire the documented endpoints and manual probes, then remove the eight listeners and check that
+   managed DNS removes their hostnames.
+2. Confirm the namespace lists have no consumers, then clear those lists and verify the change.
+3. Verify references before deleting the two local policies and the shared deny policy. Delete each
+   namespace's pool, then its health check. Remove the namespaces after checking that they are empty.
+
 ## Coverage by application surface
 
 | Surface | Evidence in this demo |
 | --- | --- |
-| HTTP load balancer | Live request traces for bypass, explicit, and namespace selections. |
+| HTTP load balancer | Live traces for bypass, explicit, and namespace selections, including the [combined matrix](#combine-list-selection-policy-order-and-server-labels). |
 | Shared policy placement | Live local and cross-namespace references to the same shared policy, with the selected order established by readback. |
 | TLS-over-TCP with SNI | Live connection traces for bypass, explicit, and namespace selections. |
 | CDN load balancer | The API schema exposes the three selection modes. The lab inventory has zero CDN listeners. Live enforcement remains unverified. |
