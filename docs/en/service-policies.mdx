@@ -17,13 +17,20 @@ both list selections, both policy orders, and both server labels.
 
 ## How shared policy references are ordered
 
-XC invokes a policy from `shared` when the selected list includes its tenant, namespace, and name. The
-namespace in the reference is `shared`. The shared policy runs at that reference's position in the list.
+An HTTP load balancer selects **exactly one application service policy mode**. The API defines
+`service_policy_choice` as a one-of setting. `active_service_policies` chooses the listener's explicit
+list, `service_policies_from_namespace` chooses the application namespace's active list, and
+`no_service_policies` bypasses application service policy. [F5 service policy guide](https://docs.cloud.f5.com/docs-v2/multi-cloud-app-connect/how-to/app-security/service-policy)
 
-The load balancer selects one mode even when both lists are configured. **Explicit** uses the listener's
-ordered list. **Application namespace** uses the listener's application namespace active list. In either list,
-the first terminal `ALLOW` or `DENY` ends evaluation. `NEXT_POLICY` advances to the next entry.
-The rule-combining algorithm controls how a policy evaluates its own rules. [F5 service policy guide](https://docs.cloud.f5.com/docs-v2/multi-cloud-app-connect/how-to/app-security/service-policy)
+A listener's explicit list and the namespace's active list can be configured at the same time. XC walks the
+selected list in order and uses that set's default action if the list is exhausted. When XC reaches a policy with
+`server_selector`, XC checks the server label. A label miss advances to the next policy in the same list.
+A label selector can be used with either list selection.
+
+XC invokes a policy from `shared` when the selected list contains its tenant, namespace, and name reference.
+The shared policy runs at its listed position. The first terminal `ALLOW` or `DENY` ends evaluation,
+and `NEXT_POLICY` advances to the next entry. The rule-combining algorithm controls how each policy
+evaluates its own rules.
 
 In this demo, the explicit list puts local `allow-order` first, so the request reaches the origin. The application
 namespace list puts shared `deny-order` first, so the same request returns HTTP 403. The shared policy occupies
@@ -127,8 +134,8 @@ checked and how a terminal decision affects HTTPS or TCP with SNI.
 ```mermaid
 flowchart TD
     accTitle: Staged service policy evaluation
-    accDescr: The listener selects one mode. In the staged HTTPS example, the explicit list runs local then shared. The application namespace list runs shared then namespace-local. A shared policy runs at its listed position. A server selector miss advances to the next policy. Denial returns HTTP 403 for HTTPS or closes TCP after TLS.
-    request["Request or connection"] --> mode{"Listener selection"}
+    accDescr: The listener selects exactly one mode. The staged explicit list runs local then shared. The staged namespace list runs shared then namespace-local. A server selector miss advances within the chosen list. If the list is exhausted, apply its default action. Denial returns HTTP 403 for HTTPS or closes TCP after TLS.
+    request["Request or connection"] --> mode{"Select exactly one mode"}
 
     mode -->|Bypass| bypass["Empty policy set<br/>Default ALLOW"]
     mode -->|Explicit| explicit["Listener list<br/>Local first, shared second"]
@@ -143,7 +150,7 @@ flowchart TD
     decision -->|DENY| deny{"Transport"}
     decision -->|"No match or NEXT_POLICY"| remaining{"More policies?"}
     remaining -->|Yes| eligibility
-    remaining -->|"No, use default DENY"| deny
+    remaining -->|"No, apply this set’s default DENY"| deny
     bypass --> origin
 
     deny -->|HTTPS| forbidden["HTTP 403"]
