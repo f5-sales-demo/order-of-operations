@@ -138,13 +138,30 @@ or the other configured app type. Each policy can allow or deny the same marked 
 
 - A server hostname selector matches an exact name, a list of names, or a regular expression. A
   server label selector matches labels on the generated virtual host in this HTTP example.
-- A client selector checks attributes on the client, such as its labels. An XC source-country rule
-  uses GeoIP. A public request can satisfy that rule without carrying the corresponding client label.
-- A client/server label comparison checks that the client and server carry the same value for each
-  configured key. The managed-client case has its own test. [Managed-client label test](https://github.com/f5-sales-demo/order-of-operations/issues/29)
+- A client selector reads the labels XC supplies for the caller. A public IPv4 caller that XC
+  classified as Canadian matched `geoip.ves.io/country=CA`. The same request matched the
+  missing-key rule for `ves.io/country`. [HTTP client-label evidence](https://github.com/f5-sales-demo/order-of-operations/issues/29)
+- A client/server label comparison requires the same value on both sides for every key in
+  `label_matcher.keys`.
 
 With mutual TLS, certificate authentication precedes service policy evaluation. A rule can match
 the authenticated client by an exact URI Subject Alternative Name (SAN).
+
+### Select a client by GeoIP country
+
+For the Canadian caller in the HTTPS test, configure the service policy rule's `spec` with this
+selector. The implicit label catalog uses `CA` for Canada and `US` for the United States.
+
+```yaml
+client_selector:
+  expressions:
+    - geoip.ves.io/country=CA
+```
+
+The client selector matched throughout the server comparison. With `geoip.ves.io/country=CA` on
+the generated virtual host, the server selector matched the key-absence condition. The label
+comparison reached the fallback deny with the server key set to `CA`, set to `US`, or omitted.
+[HTTP-LB comparison](https://github.com/f5-sales-demo/order-of-operations/issues/29)
 
 ## TCP with SNI
 
