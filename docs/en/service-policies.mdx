@@ -3,14 +3,24 @@ title: Service policy evaluation order
 description: Compare live service policy order, server selectors, client predicates, and TCP with SNI.
 ---
 
-The `order` probe reaches the origin on the explicit listener and returns HTTP 403 on the namespace
-listener. Both use the same shared policy and origin.
+## Run the live comparison
 
-| Endpoint | Service policy selection | Ordered references |
-| --- | --- | --- |
-| `order-of-operations.f5-sales-demo.com` | No policies | None |
-| `policy-lb.order-of-operations.f5-sales-demo.com` | Load balancer's explicit list | `order-of-operations/ooo-sp-lb-local`, then `shared/ooo-sp-shared-demo` |
-| `policy-namespace.order-of-operations.f5-sales-demo.com` | Namespace's active list | `shared/ooo-sp-shared-demo`, then `order-of-operations/ooo-sp-namespace-local` |
+Send `GET /httpbin/get` with `X-Order-Of-Operations-Probe: order` through all three live listeners.
+Run the example from a repository checkout with Bash, Python 3, and cURL.
+[Probe script](https://github.com/f5-sales-demo/order-of-operations/blob/main/examples/verify_service_policies.sh)
+
+```bash
+bash examples/verify_service_policies.sh order
+```
+
+| Live listener | Selected list | Terminal decision | Client result |
+| --- | --- | --- | --- |
+| `order-of-operations.f5-sales-demo.com` | Bypass | No service policy hits | HTTP 200, origin echo |
+| `policy-lb.order-of-operations.f5-sales-demo.com` | Explicit, local then shared | Local `allow-order` | HTTP 200, origin echo |
+| `policy-namespace.order-of-operations.f5-sales-demo.com` | Application namespace, shared then local | Shared `deny-order` | HTTP 403 |
+
+The script sends one request per listener and prints the trace ID for each. It checks that both HTTP
+200 responses echo the fresh trace. Run the script without `order` for the full HTTPS comparison.
 
 See the [combined matrix](#combine-list-selection-policy-order-and-server-labels) for both list selections
 and policy orders with matching and nonmatching server labels.
@@ -59,30 +69,6 @@ and a reserved `example.test` hostname.
 
 The API returned HTTP 404 after the test listener was removed.
 
-## Run the live comparison
-
-Run the comparison from a repository checkout with Bash, Python 3, and cURL.
-Each allow must echo the current request marker and correlation ID.
-[Probe script](https://github.com/f5-sales-demo/order-of-operations/blob/main/examples/verify_service_policies.sh)
-
-```bash
-bash examples/verify_service_policies.sh
-```
-
-Send the same marked request through all three selections, with a fresh correlation value per listener.
-
-```bash
-domain=order-of-operations.f5-sales-demo.com
-for host in "$domain" "policy-lb.$domain" "policy-namespace.$domain"; do
-  trace=$(python3 -c 'from uuid import uuid4; print(uuid4().hex)')
-  printf '%s %s\n' "$host" "$trace"
-  curl --disable --proto '=https' --silent --show-error --max-time 12 \
-    --write-out '\nHTTP %{http_code}\n' --user-agent "ooo-service-policy/$trace" \
-    --header 'X-Order-Of-Operations-Probe: order' --header "X-Order-Of-Operations-Id: $trace" \
-    "https://$host/httpbin/get?ooo_trace=$trace"
-done
-```
-
 ## Trace the staged service-policy hierarchy
 
 Follow the selected list from server eligibility to the terminal action and client response.
@@ -122,11 +108,10 @@ Readback showed `POLICY_SET_SCOPE_VIRTUAL_HOST` for the explicit list and
 | `policy-lb` | Local, then shared | `DENY` |
 | `policy-namespace` | Shared, then namespace-local | `DENY` |
 
-For a single-request walkthrough, run the loop above, then query the access log for each corresponding
-virtual host, GET, `/httpbin/get`, and the test window. Match the User-Agent suffix to exactly one probe.
-Read `rsp_code_details` and the `policy_set`, `policy_namespace`, `policy_rule`, and `result` in `policy_hits`.
-For allows, check that the JSON response echoes the current request ID. The access log reports the terminal
-decision. Readback establishes the list and rule order used to interpret it.
+To trace a request, use the ID printed by the [live comparison](#run-the-live-comparison).
+Filter access logs by virtual host, GET, `/httpbin/get`, and the test window. Match the
+`ooo-service-policy/<trace>` User-Agent. Compare `rsp_code_details` and the terminal rule in
+`policy_hits` with the client response.
 
 | Probe | Listener | Terminal edge evidence | Client and origin |
 | --- | --- | --- | --- |
@@ -227,12 +212,14 @@ that address and a documentation-only address for the nonmatching control.
 | Country allow list, default deny | 200 for Canada | 403 for Japan |
 | Country deny list, default allow | 403 for Canada | 200 for Japan |
 | IP identity | 200 | 403 |
-| Client country label selector | 403 for Canada | 403 for Japan |
-| Client/server country label equality | 403 with the server set to Canada | 403 with the server set to Japan |
 
-The generated virtual host exposed the configured server country label in both equality arms. The documented country inclusion expression and
-a presence-only client selector also returned 403. Client-side availability of the country label remained
-unverified, so the two denies leave equality inconclusive.
+### Client country label on a public listener
+
+In an isolated test, a GeoIP allow-list matched the client as Canada. Server label controls
+reversed when the server's `ves.io/country` changed from Canada to Japan. Edge logs matched all
+54 requests. The client-label absence rule allowed, while the presence and equality rules fell
+through to `deny-otherwise` in both runs. This verifies the missing-client-label case.
+[Test record](https://github.com/f5-sales-demo/order-of-operations/pull/28)
 
 ### Client certificate follow-up
 

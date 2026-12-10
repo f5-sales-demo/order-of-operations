@@ -50,6 +50,18 @@ compare() {
   request "$inherited" /httpbin/get "$namespace_code" "$marker"
 }
 
+case ${1:-matrix} in
+order)
+  compare order 200 403
+  exit 0
+  ;;
+matrix) ;;
+*)
+  printf 'Usage: %s [order|matrix]\n' "$0" >&2
+  exit 2
+  ;;
+esac
+
 request "$baseline" /health 200
 request "$explicit" /health 200
 request "$inherited" /health 200
