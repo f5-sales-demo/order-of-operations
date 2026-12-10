@@ -26,7 +26,8 @@ Create the objects in this sequence. Read each object back before creating the n
 
 Select disabled WAF, rate limiting, bot defense, bot protection, and caching. Select no service policies. Leave custom request and response transformations unset.
 
-The first configuration readback reported 0% health-check jitter and HTTP/2 off for the health probe. The pool returned round-robin load balancing and distributed endpoint selection. The load balancer returned path normalization enabled and HSTS off. Review those defaults before using the baseline as a control.
+The control uses 0% health-check jitter, HTTP/2 off on the probe, round-robin load balancing,
+distributed endpoint selection, path normalization enabled, and HSTS off.
 
 ## Verify DNS, TLS, and application traffic
 
@@ -38,15 +39,15 @@ dig @ns2.f5clouddns.com order-of-operations.f5-sales-demo.com A
 dig order-of-operations.f5-sales-demo.com A
 ```
 
-Run the repository example with Python 3 and cURL. Each HTTPS request has a time limit. The script requires a trusted certificate for the hostname, HTTP 200 on each route, and the expected response content.
+Run the example with Bash, Python 3, and cURL.
 
 ```bash
 bash examples/verify_baseline.sh
 ```
 
-The example generates a fresh synthetic correlation value for `/httpbin/get` and checks the echo from the origin. Record the load balancer configuration revision alongside the client results when using the baseline for an experiment.
-
-On 8 December 2026 UTC, both authoritative nameservers and public recursive resolvers returned the managed address. Trusted HTTPS presented a Let’s Encrypt certificate matching the hostname. Under load balancer configuration revision `4022338966`, all three routes returned HTTP 200. The origin reported healthy, echoed the fresh correlation header, and supplied its hostname on the identity route.
+Both authoritative nameservers and public resolvers returned the managed address. All three routes
+returned HTTP 200 over trusted HTTPS. The origin reported healthy, echoed a fresh correlation header
+on `/httpbin/get`, and returned its hostname on `/whoami/`.
 
 ## Troubleshoot
 

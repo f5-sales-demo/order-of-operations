@@ -3,10 +3,9 @@ title: Experiment register
 description: Test proposed processing relationships with one changed variable.
 ---
 
-The baseline establishes the path from the client to the origin. The register includes hypotheses and verified results. Run each experiment with synthetic requests in the lab and record the exact configuration revision and a fresh correlation value per request.
-
-Establish the positive controls before comparing results. Check that each matcher selects a known test value, the instrumentation can distinguish the stages, and the unchanged control returns the expected response. If either arm produces contradictory or missing signals, record the result as inconclusive.
-Restore any staged settings you changed after an experiment. Keep published endpoints and their dependencies in service.
+Use synthetic requests with fresh correlation values. Verify that the matcher selects a known value and
+the unchanged control returns the expected response. Treat missing or contradictory evidence as inconclusive.
+Restore any staged settings you changed.
 
 ## Route matching and request headers
 
@@ -18,7 +17,7 @@ If the comparison uses the default route and the echo contains the transformed v
 
 ## Service policy and origin headers
 
-The retained HTTPS endpoints in `ooo-policy-lab` share the lab origin pool and the
+The HTTPS endpoints in `ooo-policy-lab` share the lab origin pool and the
 `ooo-origin-header-order` service policy. Both use managed DNS and HTTPS AutoCert.
 
 | Endpoint | Insertion | Origin echo from an unmarked request |
@@ -32,11 +31,10 @@ Run the public comparison with Bash, Python 3, and cURL.
 bash examples/verify_policy_selectors.sh header-order
 ```
 
-The probe checks trusted HTTPS, origin health, the unmarked request on both endpoints, and a client-supplied marker
-on the control. On 9 December 2026 UTC, all nine comparison probes reached the origin. The edge logs named
-`allow-unmarked` for both unmarked arms and `allow-marker` for the client-supplied marker.
+All nine comparison probes reached the origin. Edge logs named `allow-unmarked` on both endpoints when
+the client omitted the marker and `allow-marker` when the client supplied it on the control endpoint.
 
-To reproduce the original single-listener reversal, use a separate fixture with two inline
+To repeat the single-listener test, use a separate fixture with two inline
 `FIRST_MATCH` rules scoped to `GET /httpbin/get` and the exact `X-Order-Of-Operations-Case: origin-header-order`
 header. Both rules allow the request so the edge decision can be compared with the origin echo.
 
@@ -59,24 +57,23 @@ Repeat each arm three times. Give each request a unique User-Agent suffix and co
 logs for the temporary virtual host, method, path, and test window, then correlate by exact User-Agent. Confirm
 that each 200 response echoes the current correlation header.
 
-On 8 December 2026 UTC, the origin echoed all 12 probes and 12 had matching access logs.
-
 ### Single-listener result
 
-| Phase | Listener revision | Origin marker | Rule in the access log |
-| --- | --- | --- | --- |
-| Insertion off | `4022965928` | Absent | `allow-unmarked` |
-| Client supplies the marker | `4022966221` | Present | `allow-marker` |
-| Insertion enabled | `4022966501` | Present | `allow-unmarked` |
-| Insertion disabled again | `4022966915` | Absent | `allow-unmarked` |
+All 12 requests had an origin echo and a matching access record.
+
+| Phase | Origin marker | Rule in the access log |
+| --- | --- | --- |
+| Insertion off | Absent | `allow-unmarked` |
+| Client supplies the marker | Present | `allow-marker` |
+| Insertion enabled | Present | `allow-unmarked` |
+| Insertion disabled again | Absent | `allow-unmarked` |
 
 The inserted marker reached the origin while the edge selected `allow-unmarked`. Service policy evaluated the request before this load-balancer-level header insertion.
 
 ### Retire the origin-header comparison
 
-The repository owns both HTTP load balancers and `ooo-origin-header-order` under
-`order-of-operations=live-header-order`. Retain them while this comparison is documented as live. The pair uses
-the existing `policy-lab-origin` pool and depends on its health check.
+Both HTTP load balancers and the `ooo-origin-header-order` policy carry
+`order-of-operations=live-header-order`. The pair uses `policy-lab-origin` and its health check.
 
 When retiring the comparison, remove its public probes and published endpoint references. Confirm the ownership
 labels and policy consumers, then remove the two load balancers and verify removal of their managed DNS records.
@@ -91,4 +88,6 @@ In a separate cache-enabled configuration, warm a fixture response with a stable
 
 A verified hit with the unchanged origin sequence and a newly selected response marker supports rule application on a hit. If both responses are verified hits and the marker stays the same despite a passing miss control, it supports storage of the marker with the cached response for this rule.
 
-For cache experiments, require independent hit evidence and confirm that the synthetic condition is outside the cache key. For policy experiments, collect only the lab event matching the synthetic correlation value. Compare results within the same route, POP when observable, and configuration revision.
+Verify cache hits independently and keep the synthetic condition outside the cache key. Correlate policy
+events by the synthetic request ID. Keep the route, point of presence when observable, and unrelated
+settings fixed.
