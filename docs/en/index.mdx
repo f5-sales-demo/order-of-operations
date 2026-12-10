@@ -1,35 +1,8 @@
 ---
 title: Order of Operations
-description: Verify the HTTP processing baseline and compare live service policy evaluation order.
+description: How F5 Distributed Cloud processes application service policies.
 ---
 
-Send a request through F5 Distributed Cloud to a shared HTTP origin and verify the result from the client. The baseline provides the no-policy control for the live service policy comparison.
-
-| Public route | What to check |
-| --- | --- |
-| `/health` | The JSON response reports a healthy origin service. |
-| `/httpbin/get` | The JSON response echoes a fresh request header. |
-| `/whoami/` | The plain-text response identifies the origin handling the request. |
-
-```bash
-curl --fail --max-time 12 https://order-of-operations.f5-sales-demo.com/health
-```
-
-Use the verification script to check all three routes through the same trusted HTTPS hostname. [Verification script](https://github.com/f5-sales-demo/order-of-operations/blob/main/examples/verify_baseline.sh)
-
-- [HTTP baseline](./baseline/)
-- [Experiment results](./experiments/)
-- [Service policy evaluation order](./service-policies/)
-
-## Check live demo availability
-
-From a repository checkout, use Bash, Python 3, and cURL to verify public DNS, trusted TLS, and expected responses.
-
-```bash
-bash examples/verify_baseline.sh
-bash examples/verify_service_policies.sh
-bash examples/verify_policy_selectors.sh
-bash examples/verify_policy_selectors.sh tcp-hierarchy
-bash examples/verify_policy_selectors.sh header-order
-bash examples/verify_policy_selectors.sh combinations
-```
+F5 Distributed Cloud selects an application service policy list at the listener. List order, selector
+eligibility, and rule actions determine the terminal decision for each request.
+[Service policy evaluation order](./service-policies/)
