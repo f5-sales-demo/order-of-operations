@@ -80,6 +80,59 @@ Correlate HTTP requests by virtual host, method, path, time window, and the prob
 `ooo-service-policy/<trace>` User-Agent. Compare `rsp_code_details` and `policy_hits` with the HTTP
 status and correlation header echoed by the origin. Correlate TCP connections by SNI and time window.
 
+## Verification records
+
+### HTTP listener modes
+
+The isolated HTTP listener accepted and returned each standalone mode on readback. Every submission
+with two mode fields was rejected. The fixture was removed after verification.
+
+| Fields submitted | Save | Readback |
+| --- | --- | --- |
+| `active_service_policies` | HTTP 200 | Explicit mode |
+| `service_policies_from_namespace` | HTTP 200 | Namespace mode |
+| `no_service_policies` | HTTP 200 | Bypass mode |
+| `active_service_policies` and `service_policies_from_namespace` | HTTP 400 | Rejected |
+| `active_service_policies` and `no_service_policies` | HTTP 400 | Rejected |
+| `service_policies_from_namespace` and `no_service_policies` | HTTP 400 | Rejected |
+
+### HTTPS and TCP observations
+
+The three HTTPS listeners received the same `order` marker. The bypass trace reported
+`via_upstream` with empty policy hits. The explicit listener matched local `allow-order` and returned
+HTTP 200 with an origin echo. The namespace listener matched shared `deny-order` and returned
+HTTP 403 with `ext_authz_denied`.
+
+The `lb-only` and `namespace-only` markers matched the respective local allows. The other selected list
+reported `default_deny` and HTTP 403 for each marker. Both lists allowed `shared-only` through
+`allow-shared-only` and both denied `no-match` by default. The rule-order checks compared
+`FIRST_MATCH`, `ALLOW_OVERRIDES`, `DENY_OVERRIDES`, and the continuation from `NEXT_POLICY`.
+
+The server-label matrix matched all 24 requests across eight cases to edge records. The local allow
+logged `allow-conflict` and the shared deny logged `deny-conflict`. Changing the server label on the
+allow-first namespace listener changed the response from HTTP 403 to HTTP 200 with an origin echo.
+Restoring the label restored HTTP 403.
+
+The hostname tests kept the explicit list fixed. Exact-name, exact-list, and regular-expression
+selectors allowed the matching hostname. Swapping the app-type labels moved the label-based allow
+to the other listener.
+
+The public client country comparison matched all 54 requests to edge records. The GeoIP allow-list
+matched the source country. The client country-label absence rule allowed, and the presence and
+equality conditions fell through to `deny-otherwise`. [Country label test record](https://github.com/f5-sales-demo/order-of-operations/pull/28)
+
+The header-insertion comparison logged `allow-unmarked` at the edge while the origin received the
+inserted marker. Sending the marker from the client logged `allow-marker`. The mutual TLS test
+matched the authenticated client by exact URI SAN with `client_name_matcher.exact_values`.
+[Header and certificate test records](https://github.com/f5-sales-demo/order-of-operations/pull/10)
+
+The explicit and namespace TCP listeners allowed one SNI and denied the other. Swapping the explicit
+SNI selectors reversed which connection was denied. The bypass set was empty with default `ALLOW`.
+Its connection record contained no policy hits even though the namespace deny included the bypass SNI.
+Fifteen staged connections produced the expected client outcome. Fourteen matched unique connection
+records. CDN and UDP schemas expose the same three modes. Live enforcement for those listeners remains
+unverified.
+
 ## Changes and retirement
 
 Read back the targeted objects and their references before changing the live resources. The comparison
