@@ -144,6 +144,9 @@ or the other configured app type. Each policy can allow or deny the same marked 
 - A client/server label comparison requires the same value on both sides for every key in
   `label_matcher.keys`.
 
+With mutual TLS, certificate authentication precedes service policy evaluation. A rule can match
+the authenticated client by an exact URI Subject Alternative Name (SAN).
+
 ### Select a client by GeoIP country
 
 For the Canadian caller in the HTTPS test, configure the service policy rule's `spec` with this
@@ -159,9 +162,6 @@ The client selector matched throughout the server comparison. With `geoip.ves.io
 the generated virtual host, the server selector matched the key-absence condition. The label
 comparison reached the fallback deny with the server key set to `CA`, set to `US`, or omitted.
 [HTTP-LB comparison](https://github.com/f5-sales-demo/order-of-operations/issues/29)
-
-With mutual TLS, certificate authentication precedes service policy evaluation. A rule can match
-the authenticated client by an exact URI Subject Alternative Name (SAN).
 
 ## TCP with SNI
 
