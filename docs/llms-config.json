@@ -1,5 +1,5 @@
 {
-  "promote": ["index", "baseline", "service-policies", "experiments"],
+  "promote": ["index", "service-policies"],
   "minify": {
     "whitespace": false,
     "caution": false,
