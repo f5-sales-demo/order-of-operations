@@ -121,13 +121,13 @@ done
 ## Trace the staged service-policy hierarchy
 
 For each probe, follow the listener selection to its effective list, then correlate the edge decision with
-the client result. The flowchart uses the two staged HTTPS list orders as examples and shows the deny outcomes
-for HTTPS and TCP with SNI.
+the client result. The flowchart uses the two staged HTTPS list orders to show when server selection is
+checked and how a terminal decision affects HTTPS or TCP with SNI.
 
 ```mermaid
 flowchart TD
     accTitle: Staged service policy evaluation
-    accDescr: The listener selects one mode. In the staged HTTPS example, the explicit list runs local then shared. The application namespace list runs shared then namespace-local. A shared policy runs at its listed position. Denial returns HTTP 403 for HTTPS or closes TCP after TLS.
+    accDescr: The listener selects one mode. In the staged HTTPS example, the explicit list runs local then shared. The application namespace list runs shared then namespace-local. A shared policy runs at its listed position. A server selector miss advances to the next policy. Denial returns HTTP 403 for HTTPS or closes TCP after TLS.
     request["Request or connection"] --> mode{"Listener selection"}
 
     mode -->|Bypass| bypass["Empty policy set<br/>Default ALLOW"]
@@ -136,11 +136,13 @@ flowchart TD
 
     explicit --> refs["Walk the selected list in order<br/>Shared policy runs at its listed position"]
     inherited --> refs
-    refs --> decision{"Evaluate next policy"}
+    refs --> eligibility{"Server selection matches?"}
+    eligibility -->|"Match or any server"| decision{"Evaluate policy rules or action"}
+    eligibility -->|"Selector misses"| remaining
     decision -->|ALLOW| origin["Forward to origin"]
     decision -->|DENY| deny{"Transport"}
     decision -->|"No match or NEXT_POLICY"| remaining{"More policies?"}
-    remaining -->|Yes| decision
+    remaining -->|Yes| eligibility
     remaining -->|"No, use default DENY"| deny
     bypass --> origin
 
@@ -487,7 +489,8 @@ is retired.
 This matrix uses the same request in eight live cases. Send `GET /httpbin/get` with
 `X-Order-Of-Operations-Probe: label-order-conflict`. In each case the shared deny matches that request.
 The local allow matches when the server has `ves.io/app_type=ooo-combined-match`. The control uses
-`ves.io/app_type=ooo-combined-miss`.
+`ves.io/app_type=ooo-combined-miss`. A selector miss advances to the next policy in the selected list.
+[Policy evaluation flowchart](#trace-the-staged-service-policy-hierarchy)
 
 Append `.order-of-operations.f5-sales-demo.com` to each endpoint prefix.
 
