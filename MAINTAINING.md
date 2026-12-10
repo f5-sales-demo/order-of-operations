@@ -178,6 +178,42 @@ identifier. Query access logs using the generated virtual-host name, method `GET
 require exactly one edge record. Compare `policy_hits` and `rsp_code_details` with the probe's HTTP
 result and the expected rule, policy namespace, and set. A `default_deny` hit has no terminal rule.
 
+### Public HTTP GeoIP client labels
+
+The implicit label API listed `geoip.ves.io/country=CA` for Canada and
+`geoip.ves.io/country=US` for the United States. The known label catalog listed
+`ves.io/country=ves-io-can`. The baseline allowed the marked request and the edge recorded
+`country=CA`. Every isolated request used the same IPv4 probe host and showed the same country.
+
+The isolated HTTPS listener selected `ooo-geoip-server-key`, `ooo-guide-server-key`, and
+`ooo-http-lb-geoip-client` in that order. The generated set used `DENY` by default.
+The 18 qualification requests included exact, key-present, missing-key, and inequality rules.
+The exact implicit selector `geoip.ves.io/country=CA` allowed all three requests. The
+`ves.io/country` key matched its absence rule. The other country and both inequality cases
+reached their explicit fallback denies.
+
+The 27 comparison requests kept the caller, request markers, and ordered references fixed.
+Only the server's `geoip.ves.io/country` metadata label changed. The generated virtual host
+agreed with the HTTP load balancer on each key value or omission.
+
+| Configured and generated server label | Exact client selector | Exact server selector | `label_matcher.keys` on the GeoIP key |
+| --- | --- | --- | --- |
+| `CA` | Allow | Fallback deny | Fallback deny |
+| `US` | Allow | Fallback deny | Fallback deny |
+| Key absent | Allow | Fallback deny | Fallback deny |
+
+The 21 diagnostic requests used a second fixed policy list with additional server selection
+controls. The generated virtual host carried `geoip.ves.io/country=CA`,
+`ves.io/app_type=ooo-geoip-server-control`, and `ooo-geoip-server-key=CA`. The
+`!geoip.ves.io/country` server selector allowed its probe, while the key-presence selector
+fell through to its explicit deny. The app-type and custom server selectors each allowed
+their probes. The client-country rule still allowed, and the equality rule reached its
+fallback deny. Issue #29 tracks the remaining positive equality case.
+
+All 66 isolated requests matched unique edge records. Each allow echoed the current origin
+marker over trusted HTTPS. The load balancer, generated virtual host, policies, namespace, and
+public DNS record were removed and verified absent. [Sanitized probe evidence](evidence/http-lb-geoip-labels.csv)
+
 ### HTTPS and TCP observations
 
 The three HTTPS listeners received the same `order` marker. The bypass trace reported
@@ -199,7 +235,7 @@ The hostname tests kept the explicit list fixed. Exact-name, exact-list, and reg
 selectors allowed the matching hostname. Swapping the app-type labels moved the label-based allow
 to the other listener.
 
-The public client country comparison matched all 54 requests to edge records. The GeoIP allow-list
+The earlier `ves.io/country` comparison matched all 54 requests to edge records. The GeoIP allow-list
 matched the source country. The client country-label absence rule allowed, and the presence and
 equality conditions fell through to `deny-otherwise`. [Country label test record](https://github.com/f5-sales-demo/order-of-operations/pull/28)
 
