@@ -57,80 +57,16 @@ and a reserved `example.test` hostname.
 | `active_service_policies` and `no_service_policies` | HTTP 400 | Rejected |
 | `service_policies_from_namespace` and `no_service_policies` | HTTP 400 | Rejected |
 
-To repeat the check, submit each row on a disposable listener and read back each successful save.
-Delete the fixture after testing and verify that reading it returns HTTP 404.
-
-## Configure the demo
-
-Use the `sales-demo` context for the `f5-sales-demo` tenant. Before creating anything, verify that the two hostnames are available, the DNS zone allows load balancer managed records, and the namespace's active list is empty. Inventory the namespace's load balancers and read their policy selections before changing the list. The existing `baseline-lb` uses `no_service_policies`.
-
-Create the three policies with algorithm `FIRST_MATCH`, server selection Any, and inline rules in the displayed order. Each rule matches any client and uses exact GET and path matching. A probe rule also requires the exact `X-Order-Of-Operations-Probe` value shown below. Leave normal WAF processing selected on each rule and disable challenges.
-
-| Policy | Rule name | Exact path | Probe value | Action |
-| --- | --- | --- | --- | --- |
-| `order-of-operations/ooo-sp-lb-local` | `allow-health` | `/health` | Any | `ALLOW` |
-| | `allow-lb-only` | `/httpbin/get` | `lb-only` | `ALLOW` |
-| | `allow-order` | `/httpbin/get` | `order` | `ALLOW` |
-| `order-of-operations/ooo-sp-namespace-local` | `allow-health` | `/health` | Any | `ALLOW` |
-| | `allow-namespace-only` | `/httpbin/get` | `namespace-only` | `ALLOW` |
-| | `allow-order` | `/httpbin/get` | `order` | `ALLOW` |
-| `shared/ooo-sp-shared-demo` | `deny-order` | `/httpbin/get` | `order` | `DENY` |
-| | `allow-shared-only` | `/httpbin/get` | `shared-only` | `ALLOW` |
-
-The inline `deny-order` rule uses the fields below. An `allow-health` rule uses `/health` and omits `headers`.
-
-```json
-{
-  "metadata": {
-    "name": "deny-order"
-  },
-  "spec": {
-    "action": "DENY",
-    "any_client": {},
-    "challenge_action": "DISABLE_CHALLENGE",
-    "headers": [
-      {
-        "name": "x-order-of-operations-probe",
-        "item": {
-          "exact_values": ["order"]
-        }
-      }
-    ],
-    "http_method": {
-      "methods": ["GET"]
-    },
-    "path": {
-      "exact_values": ["/httpbin/get"]
-    },
-    "waf_action": {
-      "none": {}
-    }
-  }
-}
-```
-
-Create `policy-lb` and `policy-namespace` in `order-of-operations`. Both use the public default VIP, HTTPS with
-AutoCert, default TLS security, no mutual TLS, and no HTTP redirect. Set the default pool to
-`order-of-operations/baseline-origin` with weight and priority 1. Disable WAF, rate limiting, bot defense, bot
-protection, and caching, and leave custom header transformations unset. [Baseline configuration](../baseline/)
-
-On `policy-lb`, populate `active_service_policies.policies`. On `policy-namespace`, select
-`service_policies_from_namespace` and set the namespace's ordered `service_policies` list using
-`/api/config/namespaces/order-of-operations/active_service_policies`. Populate each reference with its policy name,
-namespace, and tenant returned by the API. Use the [staged order](#trace-the-staged-service-policy-hierarchy)
-for each list. Read back the mode, ordered references, and rules.
+The API returned HTTP 404 after the test listener was removed.
 
 ## Run the live comparison
 
-Run the example with Bash, Python 3, and cURL. It checks a trusted HTTPS connection and the origin's health
-response on each endpoint, then repeats the staged matrix three times. For each HTTP 200 on `/httpbin/get`, it
-verifies that the origin echoed the probe marker and the fresh correlation header. It prints the correlation value
-used in the `X-Order-Of-Operations-Id` header, `ooo_trace` query parameter, and
-`ooo-service-policy/<trace>` User-Agent. [Probe script](https://github.com/f5-sales-demo/order-of-operations/blob/main/examples/verify_service_policies.sh)
+Run the comparison from a repository checkout with Bash, Python 3, and cURL.
+Each allow must echo the current request marker and correlation ID.
+[Probe script](https://github.com/f5-sales-demo/order-of-operations/blob/main/examples/verify_service_policies.sh)
 
 ```bash
 bash examples/verify_service_policies.sh
-bash examples/verify_baseline.sh
 ```
 
 Send the same marked request through all three selections, with a fresh correlation value per listener.
@@ -177,16 +113,14 @@ flowchart TD
     deny -->|TCP with SNI| closed["Close after TLS"]
 ```
 
-Read back the listener, application namespace's `active_service_policies`, and selected generated
-`service_policy_sets` object. The generated set includes the scope, ordered references, and default action.
-For these HTTP listeners, the explicit set has scope `POLICY_SET_SCOPE_VIRTUAL_HOST`, and the inherited set
-has scope `POLICY_SET_SCOPE_NAMESPACE`. Both report `DENY` as the default action.
+Readback showed `POLICY_SET_SCOPE_VIRTUAL_HOST` for the explicit list and
+`POLICY_SET_SCOPE_NAMESPACE` for the namespace list.
 
-| Listener | Selected set and references |
-| --- | --- |
-| Baseline | Bypass. The generated virtual-host set has an empty list and default `ALLOW`. The application namespace has a nonempty active list. |
-| `policy-lb` | `ves-io-http-loadbalancer-network-security-policy-lb`. Local policy, then shared policy. |
-| `policy-namespace` | `ves-io-active-service-policies-network-security-order-of-operations`. Shared policy, then namespace-local policy. |
+| Listener | Selected list | Default action |
+| --- | --- | --- |
+| Baseline | Empty, with a nonempty active list in the namespace | `ALLOW` |
+| `policy-lb` | Local, then shared | `DENY` |
+| `policy-namespace` | Shared, then namespace-local | `DENY` |
 
 For a single-request walkthrough, run the loop above, then query the access log for each corresponding
 virtual host, GET, `/httpbin/get`, and the test window. Match the User-Agent suffix to exactly one probe.
@@ -212,22 +146,11 @@ All 90 HTTPS probes matched access records across the original markers, server s
 and origin-header comparison. Each case ran three times.
 [Origin-header comparison](../experiments/#service-policy-and-origin-headers)
 
-## Reproduce the recorded configuration changes
-
-Use a separate lab copy of the policies and listeners for these tests. Read back the load balancer mode,
-ordered lists, and policy rules after each change. Allow the edge configuration to converge. Use fresh correlation values for each marked request and repeat each test three times. Keep the baseline and the other comparison endpoint as controls.
-
-1. Put only the corresponding local policy in each selected list. Send `lb-only`, `namespace-only`, and `shared-only` to all three endpoints.
-2. Append `shared/ooo-sp-shared-demo` to each list. Send `shared-only` and `order`. Reverse the explicit list and send `order` to both comparison endpoints, then restore it and probe again. Change the namespace list the same way while holding the explicit list fixed.
-3. With both lists back in local-then-shared order, append two `rule-order` rules to `ooo-sp-lb-local`. Use `allow-rule-order` with `ALLOW` and `deny-rule-order` with `DENY`. Test with the allow first, then swap the two rules and test again.
-4. Replace the temporary rule pair with `continue-next-policy` (`NEXT_POLICY`) followed by `deny-continue` (`DENY`). Both match `continue`. Add `allow-continue` (`ALLOW`) for the same marker to the shared policy. Probe with `NEXT_POLICY` first, then swap it with the deny and probe again.
-5. Remove the temporary rules from both policies and leave the namespace list in shared-then-local order. Send `order`, `no-match`, and the three policy-specific markers again.
-
-For access log correlation, scope the query to the lab namespace, comparison load balancer, GET, `/httpbin/get`, and test window. Match the synthetic User-Agent exactly and record `rsp_code_details` and `policy_hits`. A default deny may report a policy context without a rule name.
-
 ## Results
 
-Each result cell covers three requests with fresh correlation values. Every HTTP 200 in the table echoed the current probe and correlation headers from the origin.
+The comparison changed one list or rule order at a time and kept the baseline on bypass.
+The rule-order probes used two rules with the same predicates and different actions.
+Each result cell covers three requests. Every HTTP 200 echoed the current probe and correlation headers.
 
 | Configuration change | Marker | Explicit | Namespace | Baseline |
 | --- | --- | --- | --- | --- |
@@ -257,88 +180,24 @@ F5 access logs matched all 162 requests by their synthetic IDs. All 117 allows r
 - With `NEXT_POLICY` first, evaluation skipped the later deny in the same policy. The explicit endpoint logged the terminal `allow-continue` rule in the shared policy. Placing `deny-continue` first made that local rule terminal.
 - On `no-match`, both comparison endpoints logged `default_deny` without a rule name. The baseline response came from the origin.
 
-## Retire the comparison
-
-The comparison load balancers and three policies carry `order-of-operations=service-policy-demo`.
-The comparison also uses two entries in the namespace's active list.
-
-1. Read the current load balancer selections, the namespace list, and policy references. Verify the resource names and ownership label. Check for new consumers before editing or deleting a policy, especially the shared policy.
-2. Delete the two comparison load balancers. Confirm both objects and their managed DNS records disappear. Wait for the DNS TTL before checking recursive answers.
-3. If the namespace list still matches the two demo entries and has no inheriting consumers, clear it by posting an empty `service_policies` array. Read the list back. If it has other entries or consumers, coordinate removal of the demo references with their owners.
-4. Delete the three demo policies after confirming that no remaining object references them. Verify their absence and rerun the baseline script.
-
-Keep the baseline load balancer, pool, health check, lab namespace, shared origin host, and DNS zone in service when retiring only this comparison.
-
 ## Compare server selectors and TCP with SNI
-
-The `ooo-policy-lab` namespace adds two HTTPS load balancers and one TLS-over-TCP load balancer. Use the
-`sales-demo` context and check the tenant and namespace before writing. Confirm DNS name availability, public
-virtual host quota, and managed DNS in the existing zone. Build the namespace and these local dependencies in
-order, reading back each object.
-
-| Object | Configuration |
-| --- | --- |
-| `policy-lab-health` | Copy the baseline HTTP `/health` settings. |
-| `policy-lab-origin` | Copy the baseline pool settings and reference the health check in `ooo-policy-lab`. |
-| `policy-selectors` and `policy-selector-control` | Use HTTPS AutoCert, the public default VIP, and the local origin pool. Give both the same ordered policy list and set their `ves.io/app_type` labels to `ooo-selector-primary` and `ooo-selector-control`, respectively. |
-| `policy-tcp-sni` | Use TLS-over-TCP AutoCert on port 443, managed DNS, SNI, the public default VIP, and the same namespace-local pool. Register both TCP names. |
-
-Append `.order-of-operations.f5-sales-demo.com` to each endpoint name below.
-
-| Public endpoint prefix | Traffic |
-| --- | --- |
-| `policy-selectors` | HTTPS, selector arm |
-| `policy-selector-control` | HTTPS, comparison arm |
-| `policy-tcp-sni` | TLS-over-TCP, allowed SNI |
-| `policy-tcp-sni-control` | TLS-over-TCP, denied SNI |
-
-### Configure and run the HTTPS comparison
-
-Attach the following policy list to both HTTPS load balancers through `active_service_policies.policies`. Read the
-shared policy reference back with all three fields (tenant, namespace, and name). Use exact GET, path, and probe
-header matches for the inline rules, as in the original comparison.
-
-| Order | Policy | Selection and rule |
-| --- | --- | --- |
-| 1 | `ooo-selector-health` | Any server. Allow `GET /health`. |
-| 2 | `shared/ooo-sp-shared-demo` | Reuse the existing policy. The `shared-only` marker reaches the origin. |
-| 3 | `ooo-exact-name` | `server_name` equals the selector endpoint's full hostname. Allow `exact-name`. |
-| 4 | `ooo-exact-group` | `server_name_matcher.exact_values` includes the selector hostname and an unused demo name. Allow `exact-group`. |
-| 5 | `ooo-regex-group` | `server_name_matcher.regex_values` includes an anchored expression for the selector hostname. Allow `regex-group`. |
-| 6 | `ooo-server-label` | `server_selector` matches `ves.io/app_type=ooo-selector-primary`. Allow `server-label`. |
-| 7 | `ooo-combining` | Any server. Under `FIRST_MATCH`, place the allow before the deny. Both match `combine`. |
-
-Use `GET /httpbin/get` for all marked probes. Unmatched markers receive HTTP 403. Swap the two app-type label values to test label selection, then
-restore them. For rule combining, keep the predicates identical and reverse the rule order under each tested
-algorithm. Read back the effective algorithm and rule order before probing.
-
-Use an isolated temporary policy on `policy-selectors` for the source and client tests. Place it after the health
-policy. Keep the other endpoint on the staged list. Calibrate the client with an access log scoped to the generated
-`ves-io-http-loadbalancer-policy-selectors` virtual host, GET, the probe path, and the test window. Correlate
-using the exact synthetic User-Agent.
-
-- Put the edge-observed address in `prefix_list.prefixes` as a host prefix. Use `default_action_deny` with
-  `allow_list` and `default_action_allow` with `deny_list`.
-- Use the API country enum in `country_list` and the corresponding `ves.io/country` label value in
-  `client_selector.expressions`.
-- With `user_id_client_ip` selected on the load balancer, match `IP-<observed-address>` in
-  `user_identity_matcher.exact_values`.
-
-For equality, match
-`label_matcher.keys` against the same key on both sides while holding the client fixed. Restore the HTTPS list
-and labels before deleting the temporary policy.
 
 ### HTTPS results
 
+The HTTPS listeners `policy-selectors` and `policy-selector-control` used the same explicit list.
+Hostname selectors targeted `policy-selectors.order-of-operations.f5-sales-demo.com`. The label
+selector matched `ves.io/app_type=ooo-selector-primary`, initially on `policy-selectors`. The test
+swapped only the app-type labels.
+
 Each case ran three times. Every HTTP 200 echoed the probe marker and fresh correlation header.
 
-| Marker | Selector endpoint | Control endpoint | After swapping the app-type labels |
-| --- | --- | --- | --- |
-| `shared-only` | 200 | 200 | Shared policy reference held fixed |
-| `exact-name` | 200 | 403 | 200 and 403 |
-| `exact-group` | 200 | 403 | 200 and 403 |
-| `regex-group` | 200 | 403 | 200 and 403 |
-| `server-label` | 200 | 403 | 403 and 200 |
+| Marker | Selector tested | Selector endpoint | Control endpoint | After label swap, selector / control |
+| --- | --- | --- | --- | --- |
+| `shared-only` | Any server | 200 | 200 | Shared reference held fixed |
+| `exact-name` | `server_name` | 200 | 403 | 200 / 403 |
+| `exact-group` | `server_name_matcher.exact_values` | 200 | 403 | 200 / 403 |
+| `regex-group` | `server_name_matcher.regex_values` | 200 | 403 | 200 / 403 |
+| `server-label` | `server_selector` | 200 | 403 | 403 / 200 |
 
 The `shared-only` probe also reached the origin through the original explicit and namespace endpoints in
 `order-of-operations`. Readbacks in both namespaces resolved to the same policy object under
@@ -351,9 +210,8 @@ The `shared-only` probe also reached the origin through the original explicit an
 | `ALLOW_OVERRIDES` | 200 | 200 |
 | `DENY_OVERRIDES` | 403 | 403 |
 
-The two HTTPS endpoints returned the same result in each combining test. Correlated logs identified the terminal
-allow or deny rule. The staged configuration has the original
-app-type labels and `FIRST_MATCH` with the allow first.
+Both endpoints returned the same result for each combining test. Edge logs named the terminal rule.
+The live `combine` probe uses `FIRST_MATCH` with the allow first.
 
 ### Source and client results
 
@@ -374,8 +232,7 @@ that address and a documentation-only address for the nonmatching control.
 
 The generated virtual host exposed the configured server country label in both equality arms. The documented country inclusion expression and
 a presence-only client selector also returned 403. Client-side availability of the country label remained
-unverified. The two denies leave equality inconclusive. The staged endpoint
-labels and list were restored, and the temporary experiment policy was removed.
+unverified, so the two denies leave equality inconclusive.
 
 ### Client certificate follow-up
 
@@ -395,30 +252,18 @@ presence-only check. Each test arm used three fresh correlation values.
 | Match B's exact URI SAN | 403 | 200 |
 | Match A's common name, DNS SAN, or full subject string | 403 for each | 403 for each |
 
-The URI selector used `client_name_matcher.exact_values`, with `spiffe://example.test/client/alpha` and
-`spiffe://example.test/client/beta` as the two test values. The access log correlated all 33 initial selector probes and five of the six URI reversal probes. Both allow arms
-named the URI rule.
-With certificate A, all three country selector predicates returned 403. The experiment established a usable
-certificate name for this listener. A verified client-side label is still required to evaluate
-`label_matcher`. The temporary listener, policies, and client credentials were removed after testing.
+The URI selector used `client_name_matcher.exact_values`. Access logs matched all 33 initial
+selector probes and five of six URI reversal probes. Both allow arms named the URI rule.
+With certificate A, all three country-selector predicates returned HTTP 403. Client-side label
+availability remained unverified.
 
-### Configure and run the TCP comparison
+### TCP results
 
-Select `no_service_policies` first. Wait for managed DNS, trusted certificates for both names, and a healthy origin
-response. Use the two SNI names to fetch the origin echo over TLS. Scope the connection observation window to
-these probes. [TCP load balancer guide](https://docs.cloud.f5.com/docs-v2/multi-cloud-app-connect/how-to/load-balance/create-tcp-load-balancer)
-
-Once both names pass the no-policy probe, attach the following in `active_service_policies.policies`. Set each
-policy's `server_name` to the full SNI hostname. Read back the list and both selectors before sending traffic.
-
-| Policy | SNI endpoint prefix | Action |
-| --- | --- | --- |
-| `ooo-tcp-allow` | `policy-tcp-sni` | `allow_all_requests` |
-| `ooo-tcp-deny` | `policy-tcp-sni-control` | `deny_all_requests` |
-
-Reverse the `server_name` values, probe both names again, and restore the pair. Each case ran three times
-per name. The origin echoed the probe and trace on allows. Denied connections completed trusted TLS, then
-cURL reported an empty reply (exit 52).
+Both SNI names reached the origin with policies bypassed. With the explicit list selected,
+`ooo-tcp-allow` matched `policy-tcp-sni` and `ooo-tcp-deny` matched `policy-tcp-sni-control`.
+The test swapped the exact SNI selectors and then restored them. Each case ran three times per name.
+Allows echoed a fresh correlation value. Denials completed trusted TLS, then cURL reported an
+empty reply (exit 52).
 
 | TCP phase | First SNI name | Control SNI name |
 | --- | --- | --- |
@@ -427,8 +272,7 @@ cURL reported an empty reply (exit 52).
 | Reversed names | Connection closed | HTTP 200 echo |
 | Restored pair | HTTP 200 echo | Connection closed |
 
-TCP connection logs recorded each SNI value and the terminal policy. Both names used AutoCert on the same
-public default VIP.
+TCP connection logs recorded each SNI value and the terminal policy.
 
 ### Trace all three staged TCP selections
 
@@ -443,29 +287,15 @@ The five public names below use TLS over TCP with SNI on port 443. Append
 | `policy-tcp-ns-control` | Same namespace list | `ooo-tcp-ns-deny` denies. The connection closes after trusted TLS. |
 | `policy-tcp-bypass` | Bypass in `ooo-policy-tcp` | Trusted TLS and an origin echo. The namespace list's deny also names this SNI. |
 
-The namespace `ooo-policy-tcp` owns `tcp-trace-health` and `tcp-trace-origin`. They use the same origin and
-health settings as the original comparison. Its `active_service_policies` list contains
-`ooo-tcp-ns-allow`, then `ooo-tcp-ns-deny`. The former uses an exact `server_name`. The latter uses
-`server_name_matcher.exact_values` for the denied and bypass names. Listener `policy-tcp-ns` registers both
-namespace-selection names with `service_policies_from_namespace`. Listener `policy-tcp-bypass` registers
-one name with `no_service_policies`. Its generated virtual-host set has an empty list and default `ALLOW`.
+The namespace set listed `ooo-tcp-ns-allow` before `ooo-tcp-ns-deny`. The bypass listener's
+selected set had an empty list and default `ALLOW`.
 
-Read back the generated namespace set `ves-io-active-service-policies-network-security-ooo-policy-tcp` and the
-explicit set `ves-io-tcp-loadbalancer-policy-tcp-sni`. Send one SNI connection at a time for edge correlation.
-Record the UTC connection window and SNI, and use the TCP virtual host's connection log to identify a unique
-record. Read its `policy_hits` and compare the connection result with the probe's TLS and origin result. The
-HTTP echo is available on allows. A denial can close after TLS without an HTTP response.
+For edge proof, match each connection by virtual host, SNI, and connection window. Compare
+`policy_hits` with the trusted TLS result and the origin echo on allows.
 
 All 15 staged connections produced the expected result. Fourteen matched unique connection records.
 The records showed `Ok` and no policy hits for bypass. For explicit and namespace modes, they named
 the terminal policy in the selected set.
-
-The repository owns the two listeners in `ooo-policy-tcp`, both policies, the namespace active entries, the
-pool, and the health check. The objects carry `order-of-operations=service-policy-tcp-trace`. Retain these
-objects while this comparison is published. When retiring the comparison, remove its public probes and
-endpoint references, then delete the two listeners and verify removal of their managed DNS records.
-Confirm the active list has no remaining consumers before clearing it. Delete the two policies, the pool,
-and the health check in that order. Delete the namespace after verifying that it is empty.
 
 ### Rerun the probes
 
@@ -482,22 +312,6 @@ Use `tcp-hierarchy` to replay all three live TCP modes. Use `tcp-policy` to prob
 bash examples/verify_policy_selectors.sh tcp-hierarchy
 bash examples/verify_policy_selectors.sh tcp-policy
 ```
-
-### Retire the selector and SNI comparison
-
-The `f5-sales-demo/order-of-operations` repository owns the namespace and its lab resources while this comparison
-is published. They carry `order-of-operations=service-policy-extension`. The ownership ends when the comparison
-is retired.
-
-1. Read back the listeners, policy lists, pool, and health check. Confirm the ownership labels and check for any
-   additional consumers before deleting anything.
-2. Remove the two HTTPS load balancers and the TCP load balancer. Verify that managed DNS removes the four names.
-3. Remove the retained local policies once their references are gone. The shared policy still serves the original
-   comparison.
-4. The live origin-header listeners also use `policy-lab-origin`. Retire those listeners before removing the shared
-   lab pool. [Retire the origin-header comparison](../experiments/#retire-the-origin-header-comparison)
-5. Remove `policy-lab-origin`, then `policy-lab-health`. Read the namespace inventory and delete `ooo-policy-lab`
-   when it is empty. The shared origin host and DNS zone continue serving other demos.
 
 ## Combine list selection, policy order, and server labels
 
@@ -516,17 +330,8 @@ Append `.order-of-operations.f5-sales-demo.com` to each endpoint prefix.
 | Application namespace | Local allow, then shared deny | `combo-ns-allow-match`, HTTP 200, local `allow-conflict` | `combo-ns-allow-miss`, HTTP 403, shared `deny-conflict` |
 | Application namespace | Shared deny, then local allow | `combo-ns-deny-match`, HTTP 403, shared `deny-conflict` | `combo-ns-deny-miss`, HTTP 403, shared `deny-conflict` |
 
-Each namespace has its own `combo-health` and `combo-origin`, configured like the baseline and pointing at
-the same shared origin. Create a namespace-local `ooo-combined-label-allow` policy with
-`server_selector` set to the matching label and an `ALLOW` rule for the marked GET. Create
-`shared/ooo-combined-shared-deny` with any server selection, an allow rule for `GET /health`, and a
-`DENY` rule for the same marked GET. Both policies use `FIRST_MATCH`.
-
-Configure the active list in `ooo-combo-allow-first` with the local policy first. In
-`ooo-combo-deny-first`, put the shared policy first. In each namespace, configure two HTTPS listeners
-with the explicit list in that order and two with namespace selection. In each selection, assign the
-matching label to one listener and the nonmatching label to the other. Use HTTPS AutoCert, managed DNS,
-and the namespace-local pool. Read back the selected policy set and both references before probing.
+The local rule was `ooo-combined-label-allow/allow-conflict`. The shared rule was
+`shared/ooo-combined-shared-deny/deny-conflict`.
 
 All 24 marked requests and eight health probes passed. Each marked request matched an edge record with the
 terminal policy and rule. Readback showed `POLICY_SET_SCOPE_VIRTUAL_HOST` for explicit selection and
@@ -545,16 +350,6 @@ access log by the generated virtual host, GET, `/httpbin/get`, and time window, 
 `ooo-service-policy/<trace>` User-Agent. Read `policy_set`, `policy_namespace`, `policy_rule`, and `result`
 in `policy_hits`. See [client-label results](#source-and-client-results) for client predicates.
 
-### Retire the combined-policy comparison
-
-Identify the comparison resources by the label `order-of-operations=service-policy-combinations`.
-
-1. Retire the documented endpoints and manual probes, then remove the eight listeners and check that
-   managed DNS removes their hostnames.
-2. Confirm the namespace lists have no consumers, then clear those lists and verify the change.
-3. Verify references before deleting the two local policies and the shared deny policy. Delete each
-   namespace's pool, then its health check. Remove the namespaces after checking that they are empty.
-
 ## Coverage by application surface
 
 | Surface | Evidence |
@@ -563,4 +358,4 @@ Identify the comparison resources by the label `order-of-operations=service-poli
 | Shared policy placement | Live local and cross-namespace references to the same shared policy, with the selected order established by readback. |
 | TLS-over-TCP with SNI | Live connection traces for bypass, explicit, and namespace selections. |
 | CDN and UDP load balancers | Both API schemas expose the three modes. Live enforcement remains unverified. |
-| Raw TCP, virtual Kubernetes, and infrastructure or fleet enforcement | Live enforcement remains unverified. The application active-list API rejects `system` as a namespace. |
+| Raw TCP, virtual Kubernetes, and infrastructure or fleet enforcement | Live enforcement remains unverified. |
