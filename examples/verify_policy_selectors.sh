@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-domain=order-of-operations.f5-sales-demo.com
+domain='order-of-operations.f5-sales-demo.com'
 selector=policy-selectors.$domain
 control=policy-selector-control.$domain
 tcp=policy-tcp-sni.$domain
@@ -70,6 +70,48 @@ else:
   return 1
 }
 
+shared_label_matrix() {
+  local selection order label host shared local_selector shared_action local_action shared_decision local_decision decision expected marker
+  for selection in lb ns; do
+    for order in allow deny; do
+      for label in match miss omitted; do
+        host="combo-$selection-$order-$label.$domain"
+        request "$host" /health health 200
+        for shared in any match miss; do
+          for local_selector in any match miss; do
+            for shared_action in allow deny; do
+              for local_action in allow deny; do
+                marker="shared-label-$shared-$shared_action-$local_selector-$local_action"
+                shared_decision=
+                local_decision=
+                if [[ $shared == any || $shared == "$label" ]]; then
+                  shared_decision=$shared_action
+                fi
+                if [[ $local_selector == any || $local_selector == "$label" ]]; then
+                  local_decision=$local_action
+                fi
+                if [[ $order == allow ]]; then
+                  decision=${local_decision:-$shared_decision}
+                else
+                  decision=${shared_decision:-$local_decision}
+                fi
+                expected=403
+                if [[ $decision == allow ]]; then
+                  expected=200
+                fi
+                request "$host" /httpbin/get "$marker" "$expected"
+              done
+            done
+          done
+        done
+        request "$host" /httpbin/get "shared-label-$order-next" 200
+        request "$host" /httpbin/get "shared-label-$order-terminal" 403
+        request "$host" /httpbin/get "shared-label-$order-log" 200
+      done
+    done
+  done
+}
+
 case ${1:-https} in
 https)
   for _ in 1 2 3; do
@@ -97,6 +139,9 @@ combinations)
       request "combo-$selection-deny-miss.$domain" /httpbin/get label-order-conflict 403
     done
   done
+  ;;
+shared-labels)
+  shared_label_matrix
   ;;
 header-order)
   for _ in 1 2 3; do
@@ -131,7 +176,7 @@ tcp-policy)
   done
   ;;
 *)
-  printf 'Usage: %s [https|combinations|header-order|tcp-control|tcp-policy|tcp-hierarchy]\n' "$0" >&2
+  printf 'Usage: %s [https|combinations|shared-labels|header-order|tcp-control|tcp-policy|tcp-hierarchy]\n' "$0" >&2
   exit 2
   ;;
 esac

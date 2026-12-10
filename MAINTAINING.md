@@ -41,13 +41,44 @@ The HTTPS selector listeners carry `ves.io/app_type=ooo-selector-primary` and
 `more_option.request_headers_to_add` for `x-order-of-operations-origin-marker`, set to
 `ooo-edge-insertion` with append disabled.
 
-| Namespace | List order for both modes | Explicit listeners | Namespace listeners |
-| --- | --- | --- | --- |
-| `ooo-combo-allow-first` | Local `ooo-combined-label-allow`, then `shared/ooo-combined-shared-deny` | `combo-lb-allow-match`, `combo-lb-allow-miss` | `combo-ns-allow-match`, `combo-ns-allow-miss` |
-| `ooo-combo-deny-first` | `shared/ooo-combined-shared-deny`, then local `ooo-combined-label-allow` | `combo-lb-deny-match`, `combo-lb-deny-miss` | `combo-ns-deny-match`, `combo-ns-deny-miss` |
+### Shared and local server selectors
 
-The `-match` listeners carry `ves.io/app_type=ooo-combined-match`. The `-miss` listeners carry
-`ves.io/app_type=ooo-combined-miss`. The namespace-local allow policies target the matching label.
+Each row lists the listener names before the common domain suffix. The same ordered list is
+configured on the three explicit listeners and inherited from the namespace by the other three.
+
+| Namespace | Explicit listeners | Namespace listeners |
+| --- | --- | --- |
+| `ooo-combo-allow-first` | `combo-lb-allow-match`, `combo-lb-allow-miss`, `combo-lb-allow-omitted` | `combo-ns-allow-match`, `combo-ns-allow-miss`, `combo-ns-allow-omitted` |
+| `ooo-combo-deny-first` | `combo-lb-deny-match`, `combo-lb-deny-miss`, `combo-lb-deny-omitted` | `combo-ns-deny-match`, `combo-ns-deny-miss`, `combo-ns-deny-omitted` |
+
+| Listener suffix | Configured `ves.io/app_type` | Generated virtual host `ves.io/app_type` |
+| --- | --- | --- |
+| `-match` | `ooo-combined-match` | `ooo-combined-match` |
+| `-miss` | `ooo-combined-miss` | `ooo-combined-miss` |
+| `-omitted` | Key absent | Key absent |
+
+The generated virtual host is `ves-io-http-loadbalancer-<listener>`. Both views also carry
+`order-of-operations=service-policy-combinations` on the original eight and
+`order-of-operations=shared-server-selectors-38` on the four omitted-label listeners.
+
+| Order | Ordered references |
+| --- | --- |
+| Local first | `ooo-combined-label-allow`, `shared/ooo-combined-shared-deny`, `ooo-local-label-any`, `ooo-local-label-match`, `ooo-local-label-miss`, `shared/ooo-shared-label-any`, `shared/ooo-shared-label-match`, `shared/ooo-shared-label-miss` |
+| Shared first | `shared/ooo-combined-shared-deny`, `ooo-combined-label-allow`, `shared/ooo-shared-label-any`, `shared/ooo-shared-label-match`, `shared/ooo-shared-label-miss`, `ooo-local-label-any`, `ooo-local-label-match`, `ooo-local-label-miss` |
+
+Unqualified references belong to the listener's namespace. The new policies use `FIRST_MATCH` and the
+same selectors in each scope.
+
+| Policy suffix | Server selection |
+| --- | --- |
+| `-any` | `any_server: {}` |
+| `-match` | `spec.server_selector.expressions: ["ves.io/app_type=ooo-combined-match"]` |
+| `-miss` | `spec.server_selector.expressions: ["ves.io/app_type=ooo-combined-miss"]` |
+
+Explicit mode uses `ves-io-http-loadbalancer-network-security-<listener>`. Inherited mode uses
+`ves-io-active-service-policies-network-security-<namespace>`. The sets live in the listener's
+namespace and default to `DENY`. The original local allow targets the matching app type. The
+original shared deny uses `any_server` and also allows the health path.
 
 ## Manual verification
 
@@ -61,6 +92,7 @@ bash examples/verify_service_policies.sh order
 bash examples/verify_service_policies.sh
 bash examples/verify_policy_selectors.sh
 bash examples/verify_policy_selectors.sh combinations
+bash examples/verify_policy_selectors.sh shared-labels
 bash examples/verify_policy_selectors.sh header-order
 bash examples/verify_policy_selectors.sh tcp-hierarchy
 ```
@@ -82,19 +114,69 @@ status and correlation header echoed by the origin. Correlate TCP connections by
 
 ## Verification records
 
+### Isolated HTTP reference and label controls
+
+The isolated fixture exercised 78 cases across explicit and namespace modes, three app-type states,
+and actual shared-only, local-only, and neither-reference lists. When neither test policy was
+referenced, a neutral policy with an unrelated marker held the selected list open for the
+default-deny check. Matching allow rules returned HTTP 200 with the current origin echo, matching
+deny rules returned HTTP 403, and unmatched lists reported `default_deny`. The edge identified the
+expected policy set and rule in each terminal case.
+
+With the matching shared policy active in the namespace, the same request returned HTTP 403 when
+its explicit reference was replaced with the neutral policy and HTTP 200 when the shared reference
+was restored. The shared allow also returned HTTP 200 with matching, different, and absent
+`demo-owner`, `demo-staging`, and `demo-use-case` labels on the listener.
+
+The custom key `ooo-optional-server-role` appeared on the generated virtual host as `selected` or
+`other` when configured and remained absent when omitted. The exact expression
+`ooo-optional-server-role=selected` allowed only the `selected` case. The other two reached default
+deny. Bypass returned HTTP 200 with an origin echo and no policy hit across all three app-type
+states, including when the active namespace list contained the matching local deny.
+
 ### HTTP listener modes
 
-The isolated HTTP listener accepted and returned each standalone mode on readback. Every submission
-with two mode fields was rejected. The fixture was removed after verification.
+The three mode fields below are under the HTTP load balancer's `spec`. The isolated namespace list
+contained a matching deny for the mode probes. The explicit control used a different matching deny
+so the edge record could identify the selected list.
 
-| Fields submitted | Save | Readback |
-| --- | --- | --- |
-| `active_service_policies` | HTTP 200 | Explicit mode |
-| `service_policies_from_namespace` | HTTP 200 | Namespace mode |
-| `no_service_policies` | HTTP 200 | Bypass mode |
-| `active_service_policies` and `service_policies_from_namespace` | HTTP 400 | Rejected |
-| `active_service_policies` and `no_service_policies` | HTTP 400 | Rejected |
-| `service_policies_from_namespace` and `no_service_policies` | HTTP 400 | Rejected |
+| Fields submitted | Save | Normalized readback | Marked request |
+| --- | --- | --- | --- |
+| None | HTTP 200 | Namespace | HTTP 403 from the namespace rule |
+| `active_service_policies` | HTTP 200 | Explicit | HTTP 403 from the explicit rule |
+| `service_policies_from_namespace` | HTTP 200 | Namespace | HTTP 403 from the namespace rule |
+| `no_service_policies` | HTTP 200 | Bypass | HTTP 200 with origin echo |
+| `active_service_policies` and `service_policies_from_namespace` | HTTP 400 | Prior bypass | HTTP 200 with origin echo |
+| `active_service_policies` and `no_service_policies` | HTTP 400 | Prior bypass | HTTP 200 with origin echo |
+| `service_policies_from_namespace` and `no_service_policies` | HTTP 400 | Prior bypass | HTTP 200 with origin echo |
+| All three | HTTP 400 | Prior bypass | HTTP 200 with origin echo |
+
+Submitting an empty explicit `policies` list returned HTTP 400 and preserved bypass. An empty
+namespace list was accepted and the namespace mode stayed selected. XC listed the built-in
+`shared/ves-io-always-allow` entry and the namespace-specific set returned HTTP 404. The request
+reached the origin with an empty policy-hit list. The isolated listener, generated virtual host,
+namespace, policies, and managed DNS entry were removed and their absence verified.
+
+### Shared selector matrix and continuation
+
+The `shared-labels` probe sends every pair of shared/local selectors and terminal actions to all
+12 listeners. During live qualification, the 432 cases matched the expected 168 allows and 264
+denies, with 96 of the denies attributed to the generated set's default. Both policies were eligible
+with the same action in 72 cases. The terminal rule's policy name and namespace proved which
+reference ran first. Rule names follow `<scope>-<selector>-<action>` for the matrix cases.
+
+The 36 continuation requests covered all 12 listeners. The `next` marker matched `NEXT_POLICY`.
+The later deny in the same policy was skipped, and the next matching policy's `next-allow` decided.
+The `terminal` marker stopped at `terminal-deny`. The `log` marker recorded `log-only-deny`
+in `policy_rules_matched_for_logging` and matched `log-allow` in the same policy. All 12 health checks returned HTTP 200.
+
+The [sanitized per-case evidence](evidence/shared-server-selectors.csv) contains the checked
+configuration, expected terminal rule, edge attribution, TLS result, and origin-echo result.
+Health responses were checked by the probe separately. The `trace` field is the probe's synthetic
+identifier. Query access logs using the generated virtual-host name, method `GET`, request path
+`/httpbin/get`, and the run's time window. Match the User-Agent `ooo-service-policy/<trace>` and
+require exactly one edge record. Compare `policy_hits` and `rsp_code_details` with the probe's HTTP
+result and the expected rule, policy namespace, and set. A `default_deny` hit has no terminal rule.
 
 ### HTTPS and TCP observations
 
@@ -138,8 +220,8 @@ unverified.
 Read back the targeted objects and their references before changing the live resources. The comparison
 resources carry the `order-of-operations` ownership label. The values used are
 `service-policy-demo`, `service-policy-extension`, `live-header-order`, `service-policy-tcp-trace`,
-and `service-policy-combinations`. Identify the unlabelled baseline by its namespace and resource
-names.
+`service-policy-combinations`, and `shared-server-selectors-38`. Identify the unlabelled baseline
+by its namespace and resource names.
 
 When retiring a comparison, remove its listeners first and confirm removal of their managed DNS
 records. Clear only the retired namespace-list entries after confirming that no listener still uses
