@@ -227,12 +227,32 @@ that address and a documentation-only address for the nonmatching control.
 | Country allow list, default deny | 200 for Canada | 403 for Japan |
 | Country deny list, default allow | 403 for Canada | 200 for Japan |
 | IP identity | 200 | 403 |
-| Client country label selector | 403 for Canada | 403 for Japan |
-| Client/server country label equality | 403 with the server set to Canada | 403 with the server set to Japan |
 
-The generated virtual host exposed the configured server country label in both equality arms. The documented country inclusion expression and
-a presence-only client selector also returned 403. Client-side availability of the country label remained
-unverified, so the two denies leave equality inconclusive.
+### Client country label on a public listener
+
+The same client sent all 54 marked requests to an isolated HTTPS listener. Edge logs reported country
+`CA` for every request. Only the server's `ves.io/country` label changed between runs. Each cell
+covers three requests.
+
+| Probe | Server label Canada | Server label Japan |
+| --- | --- | --- |
+| Any client | HTTP 200 | HTTP 200 |
+| GeoIP allow-list for Canada | HTTP 200 | HTTP 200 |
+| Server label is Canada | HTTP 200 | HTTP 403 |
+| Server label is Japan | HTTP 403 | HTTP 200 |
+| Client label exists | HTTP 403 | HTTP 403 |
+| Client label is absent | HTTP 200 | HTTP 200 |
+| Client label is Canada | HTTP 403 | HTTP 403 |
+| Client label is Japan | HTTP 403 | HTTP 403 |
+| Client and server country labels are equal | HTTP 403 | HTTP 403 |
+
+All 54 requests matched edge logs. The absence probes hit `allow-client-label-absent`. The presence,
+value, and equality probes hit `deny-otherwise`. Every HTTP 200 echoed the fresh correlation value
+from the origin.
+
+The public listener could match the client's GeoIP country. Its policy saw `ves.io/country` as absent
+on the client. The six equality denials establish the missing-client-label case. Equality with a
+labelled client remains unverified.
 
 ### Client certificate follow-up
 
