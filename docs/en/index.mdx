@@ -1,8 +1,33 @@
 ---
 title: Order of Operations
-description: How F5 Distributed Cloud processes application service policies.
+description: How F5 Distributed Cloud processes traffic, starting with service policies.
+template: splash
+prev: false
+next: false
+head:
+  - tag: style
+    content: 'main .sl-container { margin-inline: auto; }'
+hero:
+  tagline: Understand the decisions F5 Distributed Cloud makes as a request moves through the edge.
+  image:
+    html: '<img src="/order-of-operations/images/order-of-operations-hero.webp" alt="An illuminated route connects three processing stages and branches at the final stage." width="1120" height="780" fetchpriority="high" style="display: block; width: 100%; height: auto; border-radius: 0.75rem;" />'
+  actions:
+    - text: Explore service policies
+      link: ./service-policies/
+      icon: right-arrow
+      variant: primary
 ---
 
-F5 Distributed Cloud selects an application service policy list at the listener. List order, selector
-eligibility, and rule actions determine the terminal decision for each request.
-[Service policy evaluation order](./service-policies/)
+import { CardGrid, LinkCard } from "@astrojs/starlight/components";
+
+## Topics
+
+The first topic explains how XC selects a policy list, evaluates shared references and server labels,
+and reaches a terminal decision or the selected list's default action.
+
+<CardGrid>
+  <LinkCard
+    title="Service Policies"
+    href="https://f5-sales-demo.github.io/order-of-operations/en/service-policies/"
+  />
+</CardGrid>
