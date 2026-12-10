@@ -1,36 +1,21 @@
 ---
-title: Baseline configuration and verification
-description: Configure, verify, troubleshoot, and retire the HTTP processing baseline.
+title: HTTP baseline
+description: Verify DNS, trusted HTTPS, and the origin response through F5 Distributed Cloud.
 ---
 
-The HTTPS client connects to the public default VIP on a Regional Edge. The edge terminates TLS using AutoCert and sends cleartext HTTP to the configured origin pool. The health check probes the origin separately from public client requests.
+The baseline bypasses application service policies and serves as the control for the service policy
+comparisons. Both authoritative nameservers and public resolvers returned the managed address.
+All three routes returned HTTP 200 over trusted HTTPS.
 
-```text
-HTTPS client → baseline-lb → baseline-origin → 20.122.131.42:80
-                 AutoCert      │
-                              └→ baseline-health probes /health on port 80
-```
-
-## Configure the baseline
-
-Use tenant `f5-sales-demo` and the `order-of-operations` namespace. Select the namespace explicitly for every namespaced object. Verify hostname availability and that the pre-existing `system/f5-sales-demo.com` DNS zone allows HTTP load-balancer managed records. AutoCert uses the existing zone.
-
-Create the objects in this sequence. Read each object back before creating the next.
-
-| Object | Required configuration |
+| Route | Origin evidence |
 | --- | --- |
-| Namespace `order-of-operations` | The namespace for the three baseline resources. |
-| Health check `baseline-health` | HTTP `/health` using the origin server name, 15-second interval, 3-second timeout, healthy threshold 3, unhealthy threshold 1. |
-| Origin pool `baseline-origin` | Public IP `20.122.131.42` on port `80` with origin TLS disabled. Reference health check `order-of-operations/baseline-health`. |
-| HTTP load balancer `baseline-lb` | Hostname `order-of-operations.f5-sales-demo.com`, HTTPS with AutoCert, public default VIP, default TLS security and server header, mutual TLS disabled, HTTP redirect disabled. Reference `order-of-operations/baseline-origin` as the default pool with weight 1 and priority 1. |
-
-Select disabled WAF, rate limiting, bot defense, bot protection, and caching. Select no service policies. Leave custom request and response transformations unset.
-
-The first configuration readback reported 0% health-check jitter and HTTP/2 off for the health probe. The pool returned round-robin load balancing and distributed endpoint selection. The load balancer returned path normalization enabled and HSTS off. Review those defaults before using the baseline as a control.
+| `/health` | Healthy service in the JSON response |
+| `/httpbin/get` | Echo of the request's fresh correlation header |
+| `/whoami/` | Hostname of the origin that handled the request |
 
 ## Verify DNS, TLS, and application traffic
 
-Query the authoritative nameservers and a recursive resolver. Both authoritative answers should agree, and the recursive answer should resolve the hostname.
+Compare the authoritative answers with the recursive answer for the public endpoint.
 
 ```bash
 dig @ns1.f5clouddns.com order-of-operations.f5-sales-demo.com A
@@ -38,29 +23,10 @@ dig @ns2.f5clouddns.com order-of-operations.f5-sales-demo.com A
 dig order-of-operations.f5-sales-demo.com A
 ```
 
-Run the repository example with Python 3 and cURL. Each HTTPS request has a time limit. The script requires a trusted certificate for the hostname, HTTP 200 on each route, and the expected response content.
+From a repository checkout, run the probe with Bash, Python 3, and cURL.
+It checks the trusted certificate, HTTP status, and origin evidence for each route.
+[Probe script](https://github.com/f5-sales-demo/order-of-operations/blob/main/examples/verify_baseline.sh)
 
 ```bash
 bash examples/verify_baseline.sh
 ```
-
-The example generates a fresh synthetic correlation value for `/httpbin/get` and checks the echo from the origin. Record the load balancer configuration revision alongside the client results when using the baseline for an experiment.
-
-On 8 December 2026 UTC, both authoritative nameservers and public recursive resolvers returned the managed address. Trusted HTTPS presented a Let’s Encrypt certificate matching the hostname. Under load balancer configuration revision `4022338966`, all three routes returned HTTP 200. The origin reported healthy, echoed the fresh correlation header, and supplied its hostname on the identity route.
-
-## Troubleshoot
-
-- **No DNS answer.** Check the load balancer's managed DNS and AutoCert state, the zone's managed records, and the two authoritative answers. Allow recursive caches to expire after the authoritative answers appear.
-- **TLS handshake fails.** Check AutoCert progress and the validation reason on the load balancer. Retry with the same SNI hostname after issuance. Keep certificate verification enabled.
-- **HTTPS succeeds and an endpoint fails.** Check the default pool reference, the exact origin IP and port, and the health-check configuration. An HTTP 200 from the direct origin checks the origin service. The public route checks the full path through the edge.
-- **The header is missing.** Use a new synthetic correlation value and inspect the echo for that request. Compare the effective load balancer and route configuration against the baseline.
-
-## Retire the lab
-
-The comparison load balancers use the baseline origin pool. Retire them before removing the pool or namespace. [Service policy evaluation order](../service-policies/#retire-the-comparison)
-
-Confirm each object's namespace and ownership. Remove `baseline-lb` first and verify that its managed DNS entry is removed by the service. Remove `baseline-origin` and then `baseline-health`. Refresh the namespace inventory. Delete the namespace only after all reads needed to confirm that it is empty succeed.
-
-The origin host and the shared DNS zone serve other demos. Leave both in service.
-
-[F5 managed DNS guidance](https://my.f5.com/manage/s/article/K000160153)

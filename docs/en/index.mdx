@@ -17,14 +17,13 @@ curl --fail --max-time 12 https://order-of-operations.f5-sales-demo.com/health
 
 Use the verification script to check all three routes through the same trusted HTTPS hostname. [Verification script](https://github.com/f5-sales-demo/order-of-operations/blob/main/examples/verify_baseline.sh)
 
-- [Baseline configuration and verification](./baseline/)
-- [Experiment register](./experiments/)
+- [HTTP baseline](./baseline/)
+- [Experiment results](./experiments/)
 - [Service policy evaluation order](./service-policies/)
 
 ## Check live demo availability
 
-Run these checks from a repository checkout when you want to verify the published demo. The scripts use Bash,
-Python 3, and cURL to check public DNS, trusted TLS, and the expected responses.
+From a repository checkout, use Bash, Python 3, and cURL to verify public DNS, trusted TLS, and expected responses.
 
 ```bash
 bash examples/verify_baseline.sh
