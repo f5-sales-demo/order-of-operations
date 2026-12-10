@@ -22,20 +22,45 @@ An HTTP load balancer selects **exactly one application service policy mode**. T
 list, `service_policies_from_namespace` chooses the application namespace's active list, and
 `no_service_policies` bypasses application service policy. [F5 service policy guide](https://docs.cloud.f5.com/docs-v2/multi-cloud-app-connect/how-to/app-security/service-policy)
 
-A listener's explicit list and the namespace's active list can be configured at the same time. XC walks the
-selected list in order and uses that set's default action if the list is exhausted. When XC reaches a policy with
-`server_selector`, XC checks the server label. A label miss advances to the next policy in the same list.
-A label selector can be used with either list selection.
+### What combines on one listener
 
-XC invokes a policy from `shared` when the selected list contains its tenant, namespace, and name reference.
-The shared policy runs at its listed position. The first terminal `ALLOW` or `DENY` ends evaluation,
-and `NEXT_POLICY` advances to the next entry. The rule-combining algorithm controls how each policy
-evaluates its own rules.
+| Relationship | What it means here | Verified evidence |
+| --- | --- | --- |
+| Mutually exclusive | Select explicit, application namespace, or bypass on each HTTP listener. | The [API mode test](#verify-that-http-listener-modes-are-exclusive) saved and read back each mode alone with HTTP 200 and rejected all three pairs with HTTP 400. |
+| Complementary | A server label selector gates an individual policy in either selected list. XC checks the label when it reaches that policy. | The [eight-case live matrix](#combine-list-selection-policy-order-and-server-labels) verifies both labels under both list selections and both policy orders. Edge logs identify the terminal rule in all 24 marked requests. |
+| Additive | Local and shared references in one ordered list can cover different requests. Each request stops at the first terminal result. | The explicit listener allowed `lb-only` and `shared-only`. The namespace listener allowed `namespace-only` and `shared-only`. The [request traces](#trace-the-staged-service-policy-hierarchy) identify the local and shared rules. |
+
+A listener can select its explicit list while its namespace has an active list. In that case, XC evaluates
+only the explicit list, including any server label selectors on its policies. With namespace mode, XC
+evaluates only the namespace's active list and its policies' selectors. Bypass skips application service
+policy evaluation. XC walks the selected list in order and applies that set's default action if the list is
+exhausted. A label miss or `NEXT_POLICY` advances within the selected list. The first terminal `ALLOW` or
+`DENY` ends evaluation. The rule-combining algorithm controls how each policy evaluates its own rules.
+
+XC invokes a policy from `shared` when the selected list contains its tenant, namespace, and name
+reference. The shared policy runs at its listed position.
 
 In this demo, the explicit list puts local `allow-order` first, so the request reaches the origin. The application
 namespace list puts shared `deny-order` first, so the same request returns HTTP 403. The shared policy occupies
 different positions in these lists. The explicit listener also returns its own default deny for `namespace-only`,
 a marker that the application namespace list allows.
+
+### Verify that HTTP listener modes are exclusive
+
+The F5 XC API returned these results for a disposable HTTP listener configured with `do_not_advertise`
+and a reserved `example.test` hostname.
+
+| Fields sent on the listener | Save | Readback |
+| --- | --- | --- |
+| `active_service_policies` | HTTP 200 | HTTP 200, explicit mode |
+| `service_policies_from_namespace` | HTTP 200 | HTTP 200, namespace mode |
+| `no_service_policies` | HTTP 200 | HTTP 200, bypass mode |
+| `active_service_policies` and `service_policies_from_namespace` | HTTP 400 | Rejected |
+| `active_service_policies` and `no_service_policies` | HTTP 400 | Rejected |
+| `service_policies_from_namespace` and `no_service_policies` | HTTP 400 | Rejected |
+
+To repeat the check, submit each row on a disposable listener and read back each successful save.
+Delete the fixture after testing and verify that reading it returns HTTP 404.
 
 ## Configure the demo
 
@@ -179,9 +204,14 @@ decision. Readback establishes the list and rule order used to interpret it.
 | `order` | Baseline | `via_upstream`, empty policy hits | HTTP 200, origin echo |
 | `order` | `policy-lb` | Local `allow-order`, `via_upstream` | HTTP 200, origin echo |
 | `order` | `policy-namespace` | Shared `deny-order`, `ext_authz_denied` | HTTP 403 |
+| `lb-only` | `policy-lb` | Local `allow-lb-only`, `via_upstream` | HTTP 200, origin echo |
 | `namespace-only` | `policy-lb` | Explicit set reported `default_deny` | HTTP 403 |
 | `namespace-only` | `policy-namespace` | Namespace-local `allow-namespace-only`, `via_upstream` | HTTP 200, origin echo |
 | `shared-only` | Both comparisons and both selector endpoints | `shared/ooo-sp-shared-demo`, `allow-shared-only` | HTTP 200, origin echo |
+
+The focused local and shared coverage check matched all 15 marked requests to edge records. It repeated
+the local and shared allow on each listener and the explicit listener's `namespace-only` default deny
+three times each.
 
 On 9 December 2026 UTC, all 90 HTTPS probes matched scoped access records. This run covered the five
 original markers, the staged selectors and combining rule, and the retained header-order comparison.
