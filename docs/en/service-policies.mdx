@@ -1,170 +1,127 @@
 ---
 title: Service Policies
-description: How F5 Distributed Cloud selects, orders, and evaluates application service policies.
+description: Which service policy list an HTTP load balancer invokes and which decision takes precedence.
 ---
 
-F5 Distributed Cloud (XC) evaluates application service policies at the edge.
+An HTTP load balancer's service policy mode determines which list F5 Distributed Cloud (XC)
+invokes for a request. The explicit list takes precedence over the namespace list in explicit
+mode. Within the selected list, the first eligible policy that produces a terminal decision
+controls the service policy outcome.
 
-## Gate a shared policy with an HTTP load balancer label
+## Which list XC invokes
 
-For the HTTPS example, set the HTTP load balancer's `metadata.labels["ves.io/app_type"]` to
-`ooo-combined-match`. XC copies the label to the virtual host it generates for that listener.
+| HTTP load balancer mode | Configuration | Evaluation |
+| --- | --- | --- |
+| Explicit | `spec.active_service_policies.policies` | XC evaluates the load balancer's ordered list, including when the application namespace has an active list. |
+| Application namespace | `spec.service_policies_from_namespace` | XC evaluates the application namespace's ordered active list. |
+| Bypass | `spec.no_service_policies` | The request continues without application service policy evaluation. |
 
-In the `shared` namespace, configure `ooo-shared-label-match` with this server selector.
+The HTTP load balancer uses one mode. XC rejects a configuration with multiple mode fields.
+When the fields are omitted, XC uses application namespace mode. An empty explicit list is rejected. An empty namespace list let the request
+continue with the built-in allow behavior in the verified HTTP case.
+[F5 service policy guide](https://docs.f5.com/distributed-cloud/how-to/app-security/service-policy) · [HTTP mode verification](https://github.com/f5-sales-demo/order-of-operations/pull/39)
 
-```yaml
-spec:
-  server_selector:
-    expressions:
-      - ves.io/app_type=ooo-combined-match
-```
+The selected set supplies the fallback action. In the isolated test, the namespace had
+an active shared allow for the request, while the explicit list contained a policy for a different
+marker. The explicit set's default deny returned HTTP 403. Restoring the shared reference to the
+explicit list allowed the request. Bypass continued to the origin when a namespace deny matched
+the same request. [HTTP reference controls](https://github.com/f5-sales-demo/order-of-operations/blob/main/MAINTAINING.md#isolated-http-reference-and-label-controls)
 
-Add an ordered reference to the policy in the list the listener uses. In explicit mode, put the
-reference in the HTTP load balancer's `spec.active_service_policies.policies`. In application namespace
-mode, select `spec.service_policies_from_namespace` on the load balancer and put the reference in the
-application namespace's active service policies.
+## How policy references take precedence
 
-```yaml
-- namespace: shared
-  name: ooo-shared-label-match
-```
+The selected list can contain policies from the application namespace and from `shared`. A
+shared policy runs at the position of its reference. XC checks each referenced policy's server
+selection before evaluating its rules. `any_server` makes the policy eligible for every server.
+A selector miss advances evaluation to the next reference.
 
-XC considers the shared policy at its listed position. If the generated virtual host has a different
-app type or lacks the key, XC skips this policy. If the label matches, XC evaluates its rules. A
-terminal rule in an earlier policy ends evaluation before XC reaches the shared reference.
+The first terminal `ALLOW` or `DENY` ends application service policy evaluation. An `ALLOW`
+advances request processing to subsequent checks and routing. A `DENY` returns HTTP 403
+on the HTTP listener. When the list is exhausted, the selected set's default decides the result.
 
-Ownership tags such as `demo-owner`, `demo-staging`, and `demo-use-case` can describe who maintains an
-object, its stage, and its purpose. The selector in this example reads only `ves.io/app_type`. A
-selector can also name a custom key that XC exposes as a server label.
+The shared deny and local allow targeted the same marked HTTPS request. The local allow was
+eligible when its server label matched. Both list modes produced the same outcomes for each order.
 
-## Select an ordered list
+| References in the selected list | Server label | Terminal decision |
+| --- | --- | --- |
+| Label-gated local allow, then shared deny | Matches the local selector | Local allow |
+| Label-gated local allow, then shared deny | Differs or is absent | Shared deny |
+| Shared deny, then label-gated local allow | Any of the tested values | Shared deny |
 
-Each HTTP listener uses one mode. Omitting the mode fields selects the application namespace mode.
+When both policies returned the same action, edge rule attribution identified the first eligible
+policy. The policies that produced no terminal match left the decision to the selected set's default.
+[Shared and local selector matrix](https://github.com/f5-sales-demo/order-of-operations/pull/39)
 
-| Listener mode | Policies used |
+## Where server labels affect evaluation
+
+One verified load balancer carried `metadata.labels["ves.io/app_type"]=ooo-combined-match`.
+The generated virtual host showed the same label. The shared policy
+`shared/ooo-shared-label-match` had `ves.io/app_type=ooo-combined-match` in
+`spec.server_selector.expressions`. Its reference made it part of the selected list and the
+matching label made it eligible when evaluation reached it.
+
+If the label differed or was absent, XC skipped the shared policy. An earlier terminal rule
+ended evaluation before XC reached the shared reference. A selector can use an exact hostname, a list of hostnames, a regular expression, or an exposed
+server label. Ownership tags such as `demo-owner`, `demo-staging`,
+and `demo-use-case` describe ownership and purpose. The app-type selector evaluates the
+`ves.io/app_type` key. [Shared selector evidence](https://github.com/f5-sales-demo/order-of-operations/blob/main/MAINTAINING.md#shared-selector-matrix-and-continuation)
+
+## How rules decide within an eligible policy
+
+A policy's rule-combining algorithm determines the result within that policy. A terminal
+action ends evaluation before a later policy's algorithm runs.
+
+| Algorithm | Both an allow rule and a deny rule match |
 | --- | --- |
-| Explicit | The listener's ordered list |
-| Application namespace | The application namespace's active list |
-| Bypass | Application service policy evaluation is skipped |
+| `FIRST_MATCH` | The first matching terminal rule determines the result. |
+| `ALLOW_OVERRIDES` | Allow takes precedence within the policy. |
+| `DENY_OVERRIDES` | Deny takes precedence within the policy. |
 
-An explicit listener uses its own list even when the namespace also has active policies. Local and
-shared references can appear in either list. XC evaluates each eligible policy until a terminal
-`ALLOW` or `DENY` decides the request. When the list runs out, XC applies the generated set's default.
-[F5 service policy guide](https://docs.f5.com/distributed-cloud/how-to/app-security/service-policy)
+With `FIRST_MATCH`, a matching `NEXT_POLICY` rule skips the remaining rules in that policy and
+advances to the next reference. A match with `log_rule_evaluation` enabled records the rule match
+and continues to the next rule in the same policy. If no rule returns a terminal action, evaluation
+advances to the next policy. [Rule order and continuation evidence](https://github.com/f5-sales-demo/order-of-operations/blob/main/MAINTAINING.md#verification-records)
 
-## Service policy evaluation flowchart
+## Service policy evaluation flow
 
 ```mermaid
 flowchart TD
-    accTitle: Service policy evaluation
-    accDescr: The listener selects its explicit list, namespace list, or bypass. XC takes the next ordered reference and checks server eligibility before evaluating rules. A terminal decision ends evaluation. If the list runs out, the generated set's default applies.
-    request["Request or connection"] --> mode{"Service policy mode"}
+    accTitle: HTTP application service policy evaluation
+    accDescr: The HTTP listener selects its explicit list, namespace list, or bypass. XC checks server eligibility at each ordered reference. A terminal policy decision ends evaluation, and the generated set default applies after list exhaustion.
+    request["HTTP request reaches the listener"] --> mode{"Service policy mode"}
     mode -->|Bypass| bypass["Continue without application service policy"]
     mode -->|Explicit| explicit["Listener's ordered list"]
     mode -->|Namespace| inherited["Application namespace's active list"]
     explicit --> remaining
     inherited --> remaining
     remaining{"More policy references?"} -->|Yes| ref["Take the next ordered reference"]
-    ref --> eligibility{"Server selector matches?"}
-    eligibility -->|"Match or any server"| decision{"Evaluate the policy's rules or action"}
-    eligibility -->|"Selector misses"| remaining
-    decision -->|ALLOW| allow["Continue request processing"]
-    decision -->|DENY| deny{"Transport"}
-    decision -->|"No match or NEXT_POLICY"| remaining
-    decision -->|"Log-only match"| decision
-    remaining -->|No| fallback["Apply this set's default action"]
+    ref --> eligibility{"Server selection matches?"}
+    eligibility -->|"Match or any server"| rules{"Evaluate rules within the policy"}
+    eligibility -->|"Server selector misses"| remaining
+    rules -->|"Log-only match"| rules
+    rules -->|"NEXT_POLICY or no terminal action"| remaining
+    rules -->|ALLOW| allow["Continue request processing"]
+    rules -->|DENY| deny["Return HTTP 403"]
+    remaining -->|No| fallback{"Apply the selected set's default"}
     fallback -->|ALLOW| allow
     fallback -->|DENY| deny
-    deny -->|HTTPS| forbidden["HTTP 403"]
-    deny -->|TCP with SNI| closed["Close after TLS"]
 ```
 
-## HTTPS decisions
-
-If a local allow and a shared deny both match a request, the policy that comes first in the selected
-list determines the result.
-
-| Listener mode | Selected order | Result |
-| --- | --- | --- |
-| Explicit | Local allow, then shared deny | Allow. The request continues toward the origin. |
-| Application namespace | Shared deny, then namespace-local allow | Deny. The listener returns HTTP 403. |
-| Bypass | Application policy evaluation skipped | The request continues without an application service policy decision. |
-
-Local and shared policies can also match different requests. In the example below, both lists contain
-the same shared allow and have a default action of `DENY`.
-
-| The request matches | Explicit list | Application namespace list |
-| --- | --- | --- |
-| The explicit list's local allow | Local allow | Default deny |
-| The namespace list's local allow | Default deny | Namespace-local allow |
-| The shared allow | Shared allow | Shared allow |
-| No policy | Default deny | Default deny |
-
-### Policy order and rule order
-
-Policy list order determines which policy XC evaluates next. Within a policy, its rule-combining
-algorithm determines the result. The table shows the outcome when both an allow rule and a deny rule
-match the same request.
-
-| Rule-combining algorithm | Allow rule first | Deny rule first |
-| --- | --- | --- |
-| `FIRST_MATCH` | Allow | Deny |
-| `ALLOW_OVERRIDES` | Allow | Allow |
-| `DENY_OVERRIDES` | Deny | Deny |
-
-With `FIRST_MATCH`, a matching `NEXT_POLICY` rule skips the remaining rules in that policy and
-continues at the next policy. A matching rule with `log_rule_evaluation` enabled records the match
-and continues to the next rule in the same policy.
-
-### Service policy and origin-bound headers
-
-Service policy evaluates the incoming request before the load balancer adds headers for the origin.
-A client-supplied header can match a service policy rule. The origin receives headers added by
-the later insertion stage.
-
-## HTTPS outcomes with shared and local selectors
-
-In both list modes, the shared and local policies can each target any server, the matching app type,
-or the other configured app type. Each policy can allow or deny the same marked request.
-
-| Eligible policies with a terminal rule for the request | Result |
-| --- | --- |
-| Only the shared policy | The shared rule decides, wherever its reference appears. |
-| Only the local policy | The local rule decides, wherever its reference appears. |
-| Both policies | The first eligible terminal rule in the selected list decides. |
-| Neither policy | Evaluation reaches the set's default. In the demo sets, this returns HTTP 403. |
-
-### Server and client conditions
-
-- A server hostname selector matches an exact name, a list of names, or a regular expression. A
-  server label selector matches labels on the generated virtual host in this HTTP example.
-- A client selector reads the labels XC supplies for the caller. A public IPv4 caller that XC
-  classified as Canadian matched `geoip.ves.io/country=CA`. The same request matched the
-  missing-key rule for `ves.io/country`. [HTTP client-label evidence](https://github.com/f5-sales-demo/order-of-operations/issues/29)
-- A client/server label comparison requires the same value on both sides for every key in
-  `label_matcher.keys`.
+## Which request attributes rules can match
 
 With mutual TLS, certificate authentication precedes service policy evaluation. A rule can match
-the authenticated client by an exact URI Subject Alternative Name (SAN).
+the authenticated client's exact URI SAN through `client_name_matcher`. Service policy evaluates
+request headers before the load balancer inserts headers for the origin. The client-supplied
+header matched the policy rule in the verified case. The origin received the inserted value in
+the separate header-insertion case. [Header and certificate observations](https://github.com/f5-sales-demo/order-of-operations/pull/10)
 
-### Select a client by GeoIP country
+Client selectors read the labels XC supplies for the caller. For the caller classified as Canadian,
+the rule's `spec.client_selector.expressions` contained `geoip.ves.io/country=CA` and matched the
+request. The same request matched the missing-key rule for `ves.io/country`. The implicit label
+catalog uses `CA` for Canada and `US` for the United States.
+[HTTP client-label evidence](https://github.com/f5-sales-demo/order-of-operations/issues/29)
 
-For the Canadian caller in the HTTPS test, configure the service policy rule's `spec` with this
-selector. The implicit label catalog uses `CA` for Canada and `US` for the United States.
-
-```yaml
-client_selector:
-  expressions:
-    - geoip.ves.io/country=CA
-```
-
-The client selector matched throughout the server comparison. With `geoip.ves.io/country=CA` on
-the generated virtual host, the server selector matched the key-absence condition. The label
-comparison reached the fallback deny with the server key set to `CA`, set to `US`, or omitted.
-[HTTP-LB comparison](https://github.com/f5-sales-demo/order-of-operations/issues/29)
-
-## TCP with SNI
-
-For TLS over TCP with Server Name Indication (SNI), a policy can use the SNI name to match a connection.
-An allow lets the connection proceed to the origin. A deny closes it after TLS. A listener in
-bypass mode skips the application policies, including any namespace rule that matches the SNI name.
+A client/server comparison uses the keys named in `label_matcher.keys`. Each key requires a
+matching value on both sides. The GeoIP client selector still matched when the server metadata
+changed, while the server selector evaluated the GeoIP key as absent. The comparison reached its
+fallback deny with the server key recorded as `CA`, recorded as `US`, or omitted.
+[HTTP GeoIP comparison](https://github.com/f5-sales-demo/order-of-operations/pull/41)
