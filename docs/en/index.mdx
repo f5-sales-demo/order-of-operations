@@ -8,7 +8,7 @@ head:
   - tag: style
     content: 'main .sl-container { margin-inline: auto; }'
 hero:
-  tagline: Understand the decisions F5 Distributed Cloud makes as a request moves through the edge.
+  tagline: How F5 Distributed Cloud orders service policy decisions for HTTP requests.
   image:
     html: '<img src="/order-of-operations/images/order-of-operations-hero.webp" alt="An illuminated route connects three processing stages and branches at the final stage." width="1120" height="780" fetchpriority="high" style="display: block; width: 100%; height: auto; border-radius: 0.75rem;" />'
   actions:
@@ -22,8 +22,8 @@ import { CardGrid, LinkCard } from "@astrojs/starlight/components";
 
 ## Topics
 
-The first topic explains how XC selects a policy list, evaluates shared references and server labels,
-and reaches a terminal decision or the selected list's default action.
+Service policy precedence on an HTTP load balancer starts with list selection and ends with a
+terminal policy action or the selected set's default.
 
 <CardGrid>
   <LinkCard
